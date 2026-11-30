@@ -62,6 +62,7 @@ function openDb(file) {
 function createApp({
   dbFile = path.join(ROOT, 'data', 'ritual.db'),
   secure = process.env.COOKIE_SECURE === '1',
+  trustProxy = process.env.TRUST_PROXY === '1',
   verify = USE_CLAUDE ? createVerifier() : localCheck.createLocalVerifier(),
   inspect = localCheck.inspect,
 } = {}) {
@@ -100,9 +101,14 @@ function createApp({
     const t = cookieToken(req);
     return t ? q.sessionUser.get(tokenHash(t), Date.now()) : undefined;
   }
-  // shortcut: keyed on the socket address; behind a reverse proxy read X-Forwarded-For from the trusted proxy instead
+  // Behind a hosting proxy (TRUST_PROXY=1) every request arrives from the proxy, so use the address it appends last
+  // to X-Forwarded-For. Earlier entries are ignored: a client can write anything there.
+  const clientIp = (req) => {
+    const fwd = trustProxy && String(req.headers['x-forwarded-for'] || '').split(',').map((s) => s.trim()).filter(Boolean).pop();
+    return fwd || req.socket.remoteAddress || '?';
+  };
   function limit(req) {
-    const ip = req.socket.remoteAddress || '?', now = Date.now();
+    const ip = clientIp(req), now = Date.now();
     const h = hits.get(ip);
     if (!h || h.reset < now) return hits.set(ip, { n: 1, reset: now + AUTH_LIMIT.windowMs });
     if (++h.n > AUTH_LIMIT.max) throw err(429, 'Too many attempts. Try again in 15 minutes.');

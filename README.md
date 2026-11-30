@@ -9,7 +9,7 @@ A fitness and habit tracker that rewards consistency over perfection.</p>
 <p align="center">
   <img alt="Node 22.13+" src="https://img.shields.io/badge/node-%3E%3D22.13-2e7d4f">
   <img alt="No frontend framework" src="https://img.shields.io/badge/frontend-vanilla%20JS-1f6b72">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-13%20passing-2e7d4f">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-14%20passing-2e7d4f">
   <img alt="Licence MIT" src="https://img.shields.io/badge/licence-MIT-64666c">
 </p>
 
@@ -112,7 +112,7 @@ RITUAL was built by me with **Claude Code** as an AI pair programmer. I set the 
 ## By the numbers
 
 - **About 2,700 lines** of code: 2,200 in the 7 core files, the rest in pages and tests. **No frontend dependencies** and **2 runtime packages** on the server.
-- **13 automated tests**, including signup and login, oversized-image (decompression bomb) rejection, sync conflicts, CSRF and private-file protection, proof enforcement, duplicate detection and the calorie maths.
+- **14 automated tests**, including signup and login, oversized-image (decompression bomb) rejection, sync conflicts, CSRF and private-file protection, proof enforcement, duplicate detection and the calorie maths.
 - **Proof check:** 0.2-0.6 s per photo on a normal CPU after a one-time 149 MB model download.
 - **Calibration:** 12 of 12 invalid test images (logos, screenshots, blank images) rejected. Accuracy on genuine proof photos still needs measuring with real users.
 - **Share card:** 1080x1350 PNG, the 4:5 size the major social apps show without cropping.
@@ -144,6 +144,8 @@ The first proof check downloads the CLIP model (about 149 MB) into `data/models/
 | `PORT` | `3000` | Port to listen on |
 | `DB_FILE` | `data/ritual.db` | SQLite database file |
 | `COOKIE_SECURE` | off | Set to `1` in production behind HTTPS |
+| `TRUST_PROXY` | off | Set to `1` behind a hosting proxy (Railway, Render...) so rate limits see real visitor addresses |
+| `MODEL_DIR` | `data/models` | Where the CLIP model is cached; point it at a persistent disk in production |
 | `RITUAL_VERIFIER` | local | Set to `claude` to use the Claude API for proof checks (needs `ANTHROPIC_API_KEY`) |
 
 ## Project structure

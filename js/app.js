@@ -857,7 +857,7 @@
           <div class="field"><label for="l-pw">Password</label><input id="l-pw" name="pw" type="password" autocomplete="current-password"></div>
           <button class="btn block">Sign in</button></form>
         <p class="small" style="text-align:center;margin-top:18px">New to RITUAL? <a href="#" data-act="auth-mode" data-v="signup">Create an account</a></p>
-        <p class="small muted" style="text-align:center;margin-top:8px">Forgot your password? Email <a href="mailto:hello@ritual.example">hello@ritual.example</a>.</p></div>`;
+        <p class="small muted" style="text-align:center;margin-top:8px">Forgot your password? Request a reset at <a href="https://github.com/Heet6017/ritual/issues">GitHub Issues</a>. Never post your password there.</p></div>`;
       [...auth.firstElementChild.children].forEach((c, i) => c.style.setProperty('--i', i));
       return;
     }

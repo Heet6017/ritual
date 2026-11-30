@@ -9,7 +9,8 @@ const PASS = 0.5; // share of CLIP's probability that must land on "looks like t
 
 let tfP = null, clfP = null;
 const tf = () => (tfP ??= import('@huggingface/transformers').then((m) => {
-  m.env.cacheDir = path.join(__dirname, '..', 'data', 'models'); // weights download once, then stay local
+  // Weights download once, then stay local. MODEL_DIR lets hosts keep them on a persistent disk.
+  m.env.cacheDir = process.env.MODEL_DIR || path.join(__dirname, '..', 'data', 'models');
   return m;
 }));
 const classifier = () => (clfP ??= tf().then((m) => m.pipeline('zero-shot-image-classification', MODEL, { dtype: 'q8' })));

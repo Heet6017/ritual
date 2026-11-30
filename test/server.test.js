@@ -113,3 +113,14 @@ test('proofs only count when the server verified them', async () => {
   const st = await call('GET', '/api/state', null, c);
   assert.deepStrictEqual(Object.keys(st.body.data.days[today].proofs), ['t1']);
 });
+
+test('behind a proxy, rate limits key on the address the proxy appended', async () => {
+  const app = createApp({ dbFile: path.join(dir, 'proxy.db'), trustProxy: true, verify: async () => ({}), inspect: async () => ({}) });
+  await new Promise((r) => app.listen(0, r));
+  const url = `http://localhost:${app.address().port}/api/login`;
+  const login = (xff) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': xff }, body: '{"email":"x@y.z","password":"wrong-pass"}' }).then((r) => r.status);
+  for (let i = 0; i < 20; i++) assert.strictEqual(await login(`10.0.0.${i}, 9.9.9.9`), 401); // spoofed first entries do not help
+  assert.strictEqual(await login('10.0.0.99, 9.9.9.9'), 429);
+  assert.strictEqual(await login('9.9.9.8'), 401); // a different visitor is unaffected
+  app.close(); app.closeAllConnections();
+});
