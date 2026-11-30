@@ -6,6 +6,8 @@
 <p align="center"><b>Your body. Your habits. Your progress.</b><br>
 A fitness and habit tracker that rewards consistency over perfection.</p>
 
+<p align="center"><a href="https://ritual-production-ef5c4f0b.up.railway.app"><b>Try it live →</b> ritual-production-ef5c4f0b.up.railway.app</a></p>
+
 <p align="center">
   <img alt="Node 22.13+" src="https://img.shields.io/badge/node-%3E%3D22.13-2e7d4f">
   <img alt="No frontend framework" src="https://img.shields.io/badge/frontend-vanilla%20JS-1f6b72">

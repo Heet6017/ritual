@@ -2,4 +2,4 @@ User-agent: *
 Allow: /
 Disallow: /app.html
 
-Sitemap: https://ritual.example/sitemap.xml
+Sitemap: https://ritual-production-ef5c4f0b.up.railway.app/sitemap.xml
