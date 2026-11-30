@@ -4,7 +4,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { DatabaseSync } = require('node:sqlite');
+const { openDb } = require('./db');
 const { createVerifier } = require('./verify');
 const localCheck = require('./local-check');
 const { createPush } = require('./push');
@@ -45,45 +45,46 @@ async function checkPw(pw, stored) {
   return hb.length === k.length && crypto.timingSafeEqual(hb, k);
 }
 
-function openDb(file) {
-  if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
-  const db = new DatabaseSync(file);
-  db.exec(`
-    PRAGMA journal_mode = WAL;
-    PRAGMA foreign_keys = ON;
+// Creates tables on first start and applies later column additions. Foreign keys are not relied on
+// (Turso over HTTP does not enforce them), so account deletion removes each table's rows explicitly.
+async function setupSchema(db) {
+  await db.exec(`
     CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE COLLATE NOCASE, name TEXT NOT NULL, pw TEXT NOT NULL, created_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS states (user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, data TEXT NOT NULL, version INTEGER NOT NULL, updated_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS proofs (user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, day TEXT NOT NULL, task_id TEXT NOT NULL,
       verified INTEGER NOT NULL, confidence REAL NOT NULL, reason TEXT NOT NULL, model TEXT NOT NULL, checked_at INTEGER NOT NULL, PRIMARY KEY (user_id, day, task_id));
   `);
-  try { db.exec('ALTER TABLE proofs ADD COLUMN hash TEXT'); } catch { /* column already exists */ }
-  try { db.exec('ALTER TABLE users ADD COLUMN google_sub TEXT'); } catch { /* column already exists */ }
-  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_google ON users(google_sub) WHERE google_sub IS NOT NULL');
-  return db;
+  try { await db.exec('ALTER TABLE proofs ADD COLUMN hash TEXT'); } catch { /* column already exists */ }
+  try { await db.exec('ALTER TABLE users ADD COLUMN google_sub TEXT'); } catch { /* column already exists */ }
+  await db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_google ON users(google_sub) WHERE google_sub IS NOT NULL');
 }
 
 function createApp({
   dbFile = path.join(ROOT, 'data', 'ritual.db'),
+  dbUrl = process.env.DB_URL || `file:${dbFile.replace(/\\/g, '/')}`, // DB_URL=libsql://... for Turso
+  dbToken = process.env.DB_AUTH_TOKEN,
   secure = process.env.COOKIE_SECURE === '1',
   trustProxy = process.env.TRUST_PROXY === '1',
   verify = USE_CLAUDE ? createVerifier() : localCheck.createLocalVerifier(),
   inspect = localCheck.inspect,
   googleFetch = fetch,
 } = {}) {
-  const db = openDb(dbFile);
+  const db = openDb({ url: dbUrl, authToken: dbToken });
+  const ready = setupSchema(db);
   const q = {
     insUser: db.prepare('INSERT INTO users (email, name, pw, created_at) VALUES (?, ?, ?, ?)'),
     userByEmail: db.prepare('SELECT * FROM users WHERE email = ?'),
     setName: db.prepare('UPDATE users SET name = ? WHERE id = ?'),
-    delUser: db.prepare('DELETE FROM users WHERE id = ?'),
+    delUser: { run: (id) => db.batch(['push_subs', 'proofs', 'states', 'sessions'].map((t) => [`DELETE FROM ${t} WHERE user_id = ?`, [id]]).concat([['DELETE FROM users WHERE id = ?', [id]]])) },
     insSession: db.prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)'),
     delSession: db.prepare('DELETE FROM sessions WHERE token = ?'),
     purgeSessions: db.prepare('DELETE FROM sessions WHERE expires_at < ?'),
     sessionUser: db.prepare('SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.expires_at > ?'),
     getState: db.prepare('SELECT data, version FROM states WHERE user_id = ?'),
-    putState: db.prepare(`INSERT INTO states (user_id, data, version, updated_at) VALUES (?, ?, ?, ?)
-      ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, version = excluded.version, updated_at = excluded.updated_at`),
+    // Optimistic concurrency done in SQL: the write only lands if the version is still the one the client saw.
+    insState: db.prepare('INSERT INTO states (user_id, data, version, updated_at) VALUES (?, ?, 1, ?) ON CONFLICT(user_id) DO NOTHING'),
+    updState: db.prepare('UPDATE states SET data = ?, version = version + 1, updated_at = ? WHERE user_id = ? AND version = ?'),
     putProof: db.prepare(`INSERT INTO proofs (user_id, day, task_id, verified, confidence, reason, model, checked_at, hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(user_id, day, task_id) DO UPDATE SET verified = excluded.verified, confidence = excluded.confidence, reason = excluded.reason, model = excluded.model, checked_at = excluded.checked_at, hash = excluded.hash`),
     verifiedProofs: db.prepare('SELECT day, task_id, hash FROM proofs WHERE user_id = ? AND verified = 1'),
@@ -97,19 +98,19 @@ function createApp({
   const hits = new Map();
 
   const cookie = (v, maxAgeS) => `rsid=${v}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeS}${secure ? '; Secure' : ''}`;
-  function startSession(res, userId) {
+  async function startSession(res, userId) {
     const t = crypto.randomBytes(32).toString('base64url');
-    q.purgeSessions.run(Date.now());
-    q.insSession.run(tokenHash(t), userId, Date.now() + SESSION_MS);
+    await q.purgeSessions.run(Date.now());
+    await q.insSession.run(tokenHash(t), userId, Date.now() + SESSION_MS);
     res.setHeader('Set-Cookie', cookie(t, SESSION_MS / 1000));
   }
   function cookieToken(req) {
     const m = /(?:^|;\s*)rsid=([\w-]+)/.exec(req.headers.cookie || '');
     return m && m[1];
   }
-  function currentUser(req) {
+  async function currentUser(req) {
     const t = cookieToken(req);
-    return t ? q.sessionUser.get(tokenHash(t), Date.now()) : undefined;
+    return t ? await q.sessionUser.get(tokenHash(t), Date.now()) : undefined;
   }
   // Behind a hosting proxy (TRUST_PROXY=1) every request arrives from the proxy, so use the address it appends last
   // to X-Forwarded-For. Earlier entries are ignored: a client can write anything there.
@@ -150,7 +151,7 @@ function createApp({
   }
   const publicUser = (u) => ({ name: u.name, email: u.email, hasPassword: String(u.pw || '').startsWith('scrypt$') });
   const push = createPush({ db, contact: process.env.PUSH_CONTACT || 'https://github.com/Heet6017/ritual',
-    getState: (id) => { const s = q.getState.get(id); return s ? JSON.parse(s.data) : null; } });
+    getState: async (id) => { const s = await q.getState.get(id); return s ? JSON.parse(s.data) : null; } });
 
   // Google Sign-In (OAuth 2.0 authorization code flow). Off unless all three settings are present.
   const google = process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && process.env.PUBLIC_URL
@@ -173,12 +174,12 @@ function createApp({
     const okIss = c.iss === 'https://accounts.google.com' || c.iss === 'accounts.google.com';
     if (!okIss || c.aud !== google.id || !(c.exp * 1000 > Date.now()) || !c.sub || !c.email || c.email_verified !== true) return fail();
     const email = String(c.email).toLowerCase();
-    let u = q.userByGoogle.get(c.sub) || q.userByEmail.get(email);
+    let u = await q.userByGoogle.get(c.sub) || await q.userByEmail.get(email);
     // Someone may have pre-registered this email with a password. Google has now proved who owns it, so the
     // password and every existing session are revoked: whoever set that password loses access.
-    if (u && !u.google_sub) { q.linkGoogle.run(c.sub, u.id); q.endSessions.run(u.id); }
-    if (!u) { q.insGoogleUser.run(email, String(c.name || email.split('@')[0]).slice(0, 80), c.sub, Date.now()); u = q.userByGoogle.get(c.sub); }
-    startSession(res, u.id);
+    if (u && !u.google_sub) { await q.linkGoogle.run(c.sub, u.id); await q.endSessions.run(u.id); }
+    if (!u) { await q.insGoogleUser.run(email, String(c.name || email.split('@')[0]).slice(0, 80), c.sub, Date.now()); u = await q.userByGoogle.get(c.sub); }
+    await startSession(res, u.id);
     return redirect(res, '/app.html#/today', [res.getHeader('Set-Cookie'), gCookie('', 0)]);
   }
 
@@ -197,19 +198,19 @@ function createApp({
       if (typeof password !== 'string' || password.length < 8 || password.length > 200) throw err(400, 'Password must be at least 8 characters');
       const pw = await hashPw(password);
       let id;
-      try { id = Number(q.insUser.run(e, n, pw, Date.now()).lastInsertRowid); }
+      try { id = Number((await await q.insUser.run(e, n, pw, Date.now())).lastInsertRowid); }
       catch (x) { if (/UNIQUE/.test(x.message)) throw err(409, 'An account with this email already exists'); throw x; }
-      startSession(res, id);
+      await startSession(res, id);
       return json(res, 201, { user: { name: n, email: e } });
     }
     if (p === '/api/login' && m === 'POST') {
       limit(req);
       const { email, password } = await readJson(req);
-      const u = q.userByEmail.get(String(email || '').trim().toLowerCase());
+      const u = await q.userByEmail.get(String(email || '').trim().toLowerCase());
       DUMMY ??= await hashPw(crypto.randomBytes(16).toString('hex'));
       const ok = await checkPw(String(password || ''), u ? u.pw : DUMMY);
       if (!u || !ok) throw err(401, 'Email or password is incorrect');
-      startSession(res, u.id);
+      await startSession(res, u.id);
       return json(res, 200, { user: publicUser(u) });
     }
     if (p === '/api/auth/config' && m === 'GET') return json(res, 200, { google: !!google });
@@ -223,28 +224,27 @@ function createApp({
     if (p === '/api/push/key' && m === 'GET') return json(res, 200, { key: push.publicKey });
     if (p === '/api/logout' && m === 'POST') {
       const t = cookieToken(req);
-      if (t) q.delSession.run(tokenHash(t));
+      if (t) await q.delSession.run(tokenHash(t));
       res.setHeader('Set-Cookie', cookie('', 0));
       return json(res, 200, { ok: true });
     }
 
-    const user = currentUser(req);
+    const user = await currentUser(req);
     if (!user) throw err(401, 'Not signed in');
 
     if (p === '/api/me' && m === 'GET') return json(res, 200, { user: publicUser(user) });
     if (p === '/api/state' && m === 'GET') {
-      const s = q.getState.get(user.id);
+      const s = await q.getState.get(user.id);
       return json(res, 200, s ? { data: JSON.parse(s.data), version: s.version } : { data: null, version: 0 });
     }
     if (p === '/api/state' && m === 'PUT') {
       const { data, version } = await readJson(req);
       if (!data || typeof data !== 'object' || Array.isArray(data)) throw err(400, 'State must be an object');
-      // Read-compare-write runs synchronously (no await in between), so it is atomic in Node's single thread.
-      const cur = q.getState.get(user.id), curV = cur ? cur.version : 0;
+      const cur = await q.getState.get(user.id), curV = cur ? cur.version : 0;
       const prev = cur ? JSON.parse(cur.data) : null;
       if (version !== curV) return json(res, 409, { data: prev, version: curV });
       // A proof only counts if this server verified it, or it was already saved (data from before verification existed).
-      const ok = new Set(q.verifiedProofs.all(user.id).map((r) => `${r.day}|${r.task_id}`));
+      const ok = new Set((await await q.verifiedProofs.all(user.id)).map((r) => `${r.day}|${r.task_id}`));
       let stripped = 0;
       for (const [day, d] of Object.entries(data.days || {})) {
         if (!d || typeof d.proofs !== 'object' || !d.proofs) continue;
@@ -253,9 +253,10 @@ function createApp({
           delete d.proofs[tid]; stripped++;
         }
       }
-      q.putState.run(user.id, JSON.stringify(data), curV + 1, Date.now());
+      const saved = curV === 0 ? await q.insState.run(user.id, JSON.stringify(data), Date.now()) : await q.updState.run(JSON.stringify(data), Date.now(), user.id, curV);
+      if (saved.changes === 0) { const now = await q.getState.get(user.id); return json(res, 409, { data: now ? JSON.parse(now.data) : null, version: now ? now.version : 0 }); }
       const nm = typeof data.user?.name === 'string' ? data.user.name.trim().slice(0, 80) : '';
-      if (nm && nm !== user.name) q.setName.run(nm, user.id);
+      if (nm && nm !== user.name) await q.setName.run(nm, user.id);
       return json(res, 200, { version: curV + 1, stripped });
     }
     if (p === '/api/verify' && m === 'POST') {
@@ -267,7 +268,7 @@ function createApp({
       const img = /^data:image\/jpeg;base64,([A-Za-z0-9+/]+={0,2})$/.exec(typeof image === 'string' ? image : '');
       if (!img) throw err(400, 'Proof must be a JPEG photo.');
       if (img[1].length > 3_000_000) throw err(413, 'That photo is too large.');
-      const st = q.getState.get(user.id);
+      const st = await q.getState.get(user.id);
       const task = st && (JSON.parse(st.data).tasks || []).find((t) => t && t.id === taskId);
       if (!task) throw err(400, 'That task was not found. Wait a moment and try again.');
       const no = (reason) => json(res, 200, { verified: false, confidence: 1, reason });
@@ -279,22 +280,22 @@ function createApp({
       try { info = await inspect(Buffer.from(img[1], 'base64')); } catch { throw err(422, 'That image could not be read. Try a different photo.'); }
       if (info.std < 6) return no('This image is blank. Take a photo of the activity.');
       // 3. Reused photos: compare fingerprints with every proof this user had accepted before.
-      const reused = q.verifiedProofs.all(user.id).find((r) => r.hash && !(r.day === day && r.task_id === taskId) && localCheck.distance(r.hash, info.hash) <= 6);
+      const reused = (await await q.verifiedProofs.all(user.id)).find((r) => r.hash && !(r.day === day && r.task_id === taskId) && localCheck.distance(r.hash, info.hash) <= 6);
       if (reused) return no(`This photo was already used as proof on ${reused.day}. Take a new one.`);
       // 4. Does it show the task?
       const v = await verify({ taskName: String(task.name || '').slice(0, 120), taskDesc: String(task.desc || '').slice(0, 400), imageBase64: img[1] });
-      q.putProof.run(user.id, day, taskId, v.verified ? 1 : 0, v.confidence, v.reason, v.model || '', Date.now(), info.hash);
+      await q.putProof.run(user.id, day, taskId, v.verified ? 1 : 0, v.confidence, v.reason, v.model || '', Date.now(), info.hash);
       return json(res, 200, { verified: v.verified, confidence: v.confidence, reason: v.reason });
     }
     if (p === '/api/push/subscribe' && m === 'POST') {
       const { subscription, tz } = await readJson(req);
-      const problem = push.subscribe(user.id, subscription, tz);
+      const problem = await push.subscribe(user.id, subscription, tz);
       if (problem) throw err(400, problem);
       return json(res, 200, { ok: true });
     }
     if (p === '/api/push/unsubscribe' && m === 'POST') {
       const { endpoint } = await readJson(req);
-      push.unsubscribe(user.id, endpoint);
+      await push.unsubscribe(user.id, endpoint);
       return json(res, 200, { ok: true });
     }
     if (p === '/api/account' && m === 'DELETE') {
@@ -302,7 +303,7 @@ function createApp({
       // Accounts with a password confirm with it; Google-only accounts type DELETE instead.
       const ok = publicUser(user).hasPassword ? await checkPw(String(password || ''), user.pw) : confirm === 'DELETE';
       if (!ok) throw err(401, publicUser(user).hasPassword ? 'Password is incorrect' : 'Type DELETE to confirm');
-      q.delUser.run(user.id); // cascades to sessions and state
+      await q.delUser.run(user.id); // removes the user's rows from every table
       res.setHeader('Set-Cookie', cookie('', 0));
       return json(res, 200, { ok: true });
     }
@@ -337,7 +338,7 @@ function createApp({
     let p;
     try { p = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { return json(res, 400, { error: 'Bad URL' }); }
     try {
-      if (p.startsWith('/api/')) return await api(req, res, p);
+      if (p.startsWith('/api/')) { await ready; await push.ready; return await api(req, res, p); }
       return serveStatic(req, res, p);
     } catch (e) {
       if (res.headersSent) return res.destroy();

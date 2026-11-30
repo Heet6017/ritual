@@ -106,7 +106,7 @@ RITUAL was built by me with **Claude Code** as an AI pair programmer. I set the 
 | Frontend | Vanilla JavaScript, HTML, CSS custom properties | No framework, no build step; loads fast and works anywhere |
 | Typography | Satoshi, self-hosted WOFF2 (about 100 KB) | Premium feel without calling a third-party font CDN |
 | Backend | Node.js `node:http` | One small server for both the site and the JSON API |
-| Database | SQLite via built-in `node:sqlite` | Zero setup, a single file |
+| Database | SQLite through libSQL: a local file in development, Turso (free cloud SQLite) in production | Same SQL everywhere; the free cloud database survives redeploys |
 | Auth | scrypt password hashing, HttpOnly session cookies | Built-in `node:crypto`, no auth service needed |
 | Proof AI | Transformers.js + CLIP ViT-B/32 (quantized ONNX) | Free and local |
 | Optional AI | Anthropic SDK (`@anthropic-ai/sdk`) | Higher-accuracy proof checks |
@@ -149,6 +149,8 @@ The first proof check downloads the CLIP model (about 149 MB) into `data/models/
 | `COOKIE_SECURE` | off | Set to `1` in production behind HTTPS |
 | `TRUST_PROXY` | off | Set to `1` behind a hosting proxy (Railway, Render...) so rate limits see real visitor addresses |
 | `MODEL_DIR` | `data/models` | Where the CLIP model is cached; point it at a persistent disk in production |
+| `DB_URL` | local file | `libsql://...` for a Turso database (with `DB_AUTH_TOKEN`) |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `PUBLIC_URL` | off | Turn on Google Sign-In |
 | `RITUAL_VERIFIER` | local | Set to `claude` to use the Claude API for proof checks (needs `ANTHROPIC_API_KEY`) |
 
 ## Project structure

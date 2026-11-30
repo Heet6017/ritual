@@ -1,0 +1,48 @@
+# Copies the repo to the Hugging Face Space on every push to main, so GitHub stays the single source.
+# Needs: repository secret HF_TOKEN (a Hugging Face "write" token) and repository variable HF_SPACE (e.g. Heet6017/ritual).
+name: Deploy to Hugging Face
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-hf
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+
+      - name: Upload to the Space
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_SPACE: ${{ vars.HF_SPACE }}
+        run: |
+          if [ -z "$HF_TOKEN" ] || [ -z "$HF_SPACE" ]; then echo "HF_TOKEN or HF_SPACE not set yet; skipping deploy."; exit 0; fi
+          pip install --quiet huggingface_hub
+          # Spaces read their settings from front matter at the top of README.md.
+          printf -- '---\ntitle: RITUAL\nsdk: docker\napp_port: 7860\ncolorFrom: gray\ncolorTo: green\npinned: false\nlicense: mit\nshort_description: Fitness and habit tracker that rewards consistency\n---\n\n' > space-readme.md
+          cat README.md >> space-readme.md && mv space-readme.md README.md
+          # upload_folder stores images and fonts the way the Hub requires (Git LFS/Xet), which plain git push would not.
+          python - <<'PY'
+          import os
+          from huggingface_hub import HfApi
+          HfApi(token=os.environ["HF_TOKEN"]).upload_folder(
+              folder_path=".", repo_id=os.environ["HF_SPACE"], repo_type="space",
+              ignore_patterns=[".git/*", ".github/*", "test/*", "docs/*", "data/*", "node_modules/*", ".claude/*", ".impeccable/*"],
+              delete_patterns=["*"],  # remove files that no longer exist in GitHub; files uploaded now are kept
+              commit_message=f"Deploy {os.environ.get('GITHUB_SHA', '')[:7]} from GitHub",
+          )
+          print("Uploaded to", os.environ["HF_SPACE"])
+          PY

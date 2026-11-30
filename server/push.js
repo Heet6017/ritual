@@ -60,16 +60,19 @@ function isPushService(endpoint) {
 const validTz = (tz) => { try { new Intl.DateTimeFormat('en', { timeZone: tz }); return true; } catch { return false; } };
 
 function createPush({ db, getState, contact, send = (sub, payload) => webpush.sendNotification(sub, payload, { TTL: 3600 }) }) {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS push_subs (endpoint TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, sub TEXT NOT NULL, tz TEXT NOT NULL, created_at INTEGER NOT NULL);
-    CREATE TABLE IF NOT EXISTS push_log (endpoint TEXT NOT NULL, k TEXT NOT NULL, PRIMARY KEY (endpoint, k));
-  `);
-  // Keys are made once and stored, so subscriptions keep working across restarts and deploys.
-  let row = db.prepare("SELECT v FROM kv WHERE k = 'vapid'").get();
-  if (!row) { row = { v: JSON.stringify(webpush.generateVAPIDKeys()) }; db.prepare("INSERT INTO kv (k, v) VALUES ('vapid', ?)").run(row.v); }
-  const vapid = JSON.parse(row.v);
-  webpush.setVapidDetails(contact, vapid.publicKey, vapid.privateKey);
+  let publicKey = '';
+  const ready = (async () => {
+    await db.exec(`
+      CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS push_subs (endpoint TEXT PRIMARY KEY, user_id INTEGER NOT NULL, sub TEXT NOT NULL, tz TEXT NOT NULL, created_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS push_log (endpoint TEXT NOT NULL, k TEXT NOT NULL, PRIMARY KEY (endpoint, k));
+    `);
+    // Keys are made once and stored, so subscriptions keep working across restarts and deploys.
+    await db.prepare('INSERT OR IGNORE INTO kv (k, v) VALUES (?, ?)').run('vapid', JSON.stringify(webpush.generateVAPIDKeys()));
+    const vapid = JSON.parse((await db.prepare("SELECT v FROM kv WHERE k = 'vapid'").get()).v);
+    webpush.setVapidDetails(contact, vapid.publicKey, vapid.privateKey);
+    publicKey = vapid.publicKey;
+  })();
 
   const q = {
     upsert: db.prepare(`INSERT INTO push_subs (endpoint, user_id, sub, tz, created_at) VALUES (?, ?, ?, ?, ?)
@@ -81,30 +84,36 @@ function createPush({ db, getState, contact, send = (sub, payload) => webpush.se
     prune: db.prepare('DELETE FROM push_log WHERE k < ?'),
   };
 
-  function subscribe(userId, sub, tz) {
+  async function subscribe(userId, sub, tz) {
     const ok = sub && typeof sub.endpoint === 'string' && sub.endpoint.length < 1000 && isPushService(sub.endpoint)
       && typeof sub.keys?.p256dh === 'string' && typeof sub.keys?.auth === 'string';
     if (!ok) return 'Invalid subscription';
     if (typeof tz !== 'string' || tz.length > 64 || !validTz(tz)) return 'Invalid time zone';
-    q.upsert.run(sub.endpoint, userId, JSON.stringify({ endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } }), tz, Date.now());
+    await ready;
+    await q.upsert.run(sub.endpoint, userId, JSON.stringify({ endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } }), tz, Date.now());
     return null;
   }
 
   async function tick(now = new Date()) {
+    await ready;
     let sent = 0;
-    for (const s of q.all.all()) {
+    for (const s of await q.all.all()) {
       const L = localParts(now, s.tz);
-      for (const n of due(getState(s.user_id), L)) {
-        if (q.mark.run(s.endpoint, `${L.day}|${n.type}|${n.id}`).changes === 0) continue; // already sent this one
+      for (const n of due(await getState(s.user_id), L)) {
+        if ((await q.mark.run(s.endpoint, `${L.day}|${n.type}|${n.id}`)).changes === 0) continue; // already sent this one
         try { await send(JSON.parse(s.sub), JSON.stringify({ title: n.title, body: n.body, url: n.url, tag: n.tag })); sent++; }
-        catch (e) { if (e.statusCode === 404 || e.statusCode === 410) q.drop.run(s.endpoint); else console.error('push:', e.statusCode || e.message); }
+        catch (e) { if (e.statusCode === 404 || e.statusCode === 410) await q.drop.run(s.endpoint); else console.error('push:', e.statusCode || e.message); }
       }
     }
-    q.prune.run(localParts(new Date(now.getTime() - 3 * 864e5), 'UTC').day);
+    await q.prune.run(localParts(new Date(now.getTime() - 3 * 864e5), 'UTC').day);
     return sent;
   }
 
-  return { publicKey: vapid.publicKey, subscribe, unsubscribe: (userId, endpoint) => q.remove.run(String(endpoint || ''), userId), tick };
+  return {
+    ready, subscribe, tick,
+    get publicKey() { return publicKey; },
+    unsubscribe: async (userId, endpoint) => { await ready; return q.remove.run(String(endpoint || ''), userId); },
+  };
 }
 
 module.exports = { createPush, due, localParts, isPushService };
