@@ -1,0 +1,10 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "dev.isa.heetpatel.ritual",
+      "sha256_cert_fingerprints": ["67:29:64:E5:B7:7F:F7:19:91:34:44:F3:CB:3A:29:51:91:B7:20:35:76:4F:0B:AB:F8:F4:0F:79:2F:5F:95:5D"]
+    }
+  }
+]
