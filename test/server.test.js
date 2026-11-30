@@ -124,3 +124,13 @@ test('behind a proxy, rate limits key on the address the proxy appended', async 
   assert.strictEqual(await login('9.9.9.8'), 401); // a different visitor is unaffected
   app.close(); app.closeAllConnections();
 });
+
+test('a deleted account leaves nothing a later signup can inherit', async () => {
+  const a = await call('POST', '/api/signup', { name: 'Old', email: 'old@test.dev', password: 'password123' });
+  await call('PUT', '/api/state', { data: { user: { name: 'Old' }, secret: 'old-data' }, version: 0 }, a.cookie);
+  assert.strictEqual((await call('DELETE', '/api/account', { password: 'password123' }, a.cookie)).status, 200);
+  const b = await call('POST', '/api/signup', { name: 'New', email: 'new@test.dev', password: 'password123' });
+  assert.strictEqual((await call('GET', '/api/me', null, a.cookie)).status, 401); // old session stays dead
+  const st = await call('GET', '/api/state', null, b.cookie);
+  assert.deepStrictEqual(st.body, { data: null, version: 0 }); // no inherited data
+});

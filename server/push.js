@@ -75,7 +75,7 @@ function createPush({ db, getState, contact, send = (sub, payload) => webpush.se
   })();
 
   const q = {
-    upsert: db.prepare(`INSERT INTO push_subs (endpoint, user_id, sub, tz, created_at) VALUES (?, ?, ?, ?, ?)
+    upsert: db.prepare(`INSERT INTO push_subs (endpoint, user_id, sub, tz, created_at) SELECT ?, id, ?, ?, ? FROM users WHERE id = ?
       ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, sub = excluded.sub, tz = excluded.tz`),
     remove: db.prepare('DELETE FROM push_subs WHERE endpoint = ? AND user_id = ?'),
     drop: db.prepare('DELETE FROM push_subs WHERE endpoint = ?'),
@@ -90,7 +90,7 @@ function createPush({ db, getState, contact, send = (sub, payload) => webpush.se
     if (!ok) return 'Invalid subscription';
     if (typeof tz !== 'string' || tz.length > 64 || !validTz(tz)) return 'Invalid time zone';
     await ready;
-    await q.upsert.run(sub.endpoint, userId, JSON.stringify({ endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } }), tz, Date.now());
+    await q.upsert.run(sub.endpoint, JSON.stringify({ endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } }), tz, Date.now(), userId);
     return null;
   }
 

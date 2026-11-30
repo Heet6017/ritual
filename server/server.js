@@ -47,9 +47,10 @@ async function checkPw(pw, stored) {
 
 // Creates tables on first start and applies later column additions. Foreign keys are not relied on
 // (Turso over HTTP does not enforce them), so account deletion removes each table's rows explicitly.
-async function setupSchema(db) {
+async function setupSchema(db, local) {
+  if (local) await db.exec('PRAGMA foreign_keys = ON'); // enforced on local files; Turso over HTTP does not keep it
   await db.exec(`
-    CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE COLLATE NOCASE, name TEXT NOT NULL, pw TEXT NOT NULL, created_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL UNIQUE COLLATE NOCASE, name TEXT NOT NULL, pw TEXT NOT NULL, created_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS states (user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, data TEXT NOT NULL, version INTEGER NOT NULL, updated_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS proofs (user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, day TEXT NOT NULL, task_id TEXT NOT NULL,
@@ -71,21 +72,23 @@ function createApp({
   googleFetch = fetch,
 } = {}) {
   const db = openDb({ url: dbUrl, authToken: dbToken });
-  const ready = setupSchema(db);
+  const ready = setupSchema(db, dbUrl.startsWith('file:'));
   const q = {
     insUser: db.prepare('INSERT INTO users (email, name, pw, created_at) VALUES (?, ?, ?, ?)'),
     userByEmail: db.prepare('SELECT * FROM users WHERE email = ?'),
     setName: db.prepare('UPDATE users SET name = ? WHERE id = ?'),
     delUser: { run: (id) => db.batch(['push_subs', 'proofs', 'states', 'sessions'].map((t) => [`DELETE FROM ${t} WHERE user_id = ?`, [id]]).concat([['DELETE FROM users WHERE id = ?', [id]]])) },
-    insSession: db.prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)'),
+    insSession: db.prepare('INSERT INTO sessions (token, user_id, expires_at) SELECT ?, id, ? FROM users WHERE id = ?'),
+    // Ids from before AUTOINCREMENT can be reused, so a new account first clears anything left under its id.
+    clearOrphans: { run: (id) => db.batch(['push_subs', 'proofs', 'states', 'sessions'].map((t) => [`DELETE FROM ${t} WHERE user_id = ?`, [id]])) },
     delSession: db.prepare('DELETE FROM sessions WHERE token = ?'),
     purgeSessions: db.prepare('DELETE FROM sessions WHERE expires_at < ?'),
     sessionUser: db.prepare('SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.expires_at > ?'),
     getState: db.prepare('SELECT data, version FROM states WHERE user_id = ?'),
     // Optimistic concurrency done in SQL: the write only lands if the version is still the one the client saw.
-    insState: db.prepare('INSERT INTO states (user_id, data, version, updated_at) VALUES (?, ?, 1, ?) ON CONFLICT(user_id) DO NOTHING'),
+    insState: db.prepare('INSERT INTO states (user_id, data, version, updated_at) SELECT id, ?, 1, ? FROM users WHERE id = ? ON CONFLICT(user_id) DO NOTHING'),
     updState: db.prepare('UPDATE states SET data = ?, version = version + 1, updated_at = ? WHERE user_id = ? AND version = ?'),
-    putProof: db.prepare(`INSERT INTO proofs (user_id, day, task_id, verified, confidence, reason, model, checked_at, hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    putProof: db.prepare(`INSERT INTO proofs (user_id, day, task_id, verified, confidence, reason, model, checked_at, hash) SELECT id, ?, ?, ?, ?, ?, ?, ?, ? FROM users WHERE id = ?
       ON CONFLICT(user_id, day, task_id) DO UPDATE SET verified = excluded.verified, confidence = excluded.confidence, reason = excluded.reason, model = excluded.model, checked_at = excluded.checked_at, hash = excluded.hash`),
     verifiedProofs: db.prepare('SELECT day, task_id, hash FROM proofs WHERE user_id = ? AND verified = 1'),
     userByGoogle: db.prepare('SELECT * FROM users WHERE google_sub = ?'),
@@ -101,7 +104,7 @@ function createApp({
   async function startSession(res, userId) {
     const t = crypto.randomBytes(32).toString('base64url');
     await q.purgeSessions.run(Date.now());
-    await q.insSession.run(tokenHash(t), userId, Date.now() + SESSION_MS);
+    await q.insSession.run(tokenHash(t), Date.now() + SESSION_MS, userId);
     res.setHeader('Set-Cookie', cookie(t, SESSION_MS / 1000));
   }
   function cookieToken(req) {
@@ -178,7 +181,7 @@ function createApp({
     // Someone may have pre-registered this email with a password. Google has now proved who owns it, so the
     // password and every existing session are revoked: whoever set that password loses access.
     if (u && !u.google_sub) { await q.linkGoogle.run(c.sub, u.id); await q.endSessions.run(u.id); }
-    if (!u) { await q.insGoogleUser.run(email, String(c.name || email.split('@')[0]).slice(0, 80), c.sub, Date.now()); u = await q.userByGoogle.get(c.sub); }
+    if (!u) { await q.insGoogleUser.run(email, String(c.name || email.split('@')[0]).slice(0, 80), c.sub, Date.now()); u = await q.userByGoogle.get(c.sub); await q.clearOrphans.run(u.id); }
     await startSession(res, u.id);
     return redirect(res, '/app.html#/today', [res.getHeader('Set-Cookie'), gCookie('', 0)]);
   }
@@ -198,7 +201,7 @@ function createApp({
       if (typeof password !== 'string' || password.length < 8 || password.length > 200) throw err(400, 'Password must be at least 8 characters');
       const pw = await hashPw(password);
       let id;
-      try { id = Number((await await q.insUser.run(e, n, pw, Date.now())).lastInsertRowid); }
+      try { id = Number((await q.insUser.run(e, n, pw, Date.now())).lastInsertRowid); await q.clearOrphans.run(id); }
       catch (x) { if (/UNIQUE/.test(x.message)) throw err(409, 'An account with this email already exists'); throw x; }
       await startSession(res, id);
       return json(res, 201, { user: { name: n, email: e } });
@@ -253,7 +256,7 @@ function createApp({
           delete d.proofs[tid]; stripped++;
         }
       }
-      const saved = curV === 0 ? await q.insState.run(user.id, JSON.stringify(data), Date.now()) : await q.updState.run(JSON.stringify(data), Date.now(), user.id, curV);
+      const saved = curV === 0 ? await q.insState.run(JSON.stringify(data), Date.now(), user.id) : await q.updState.run(JSON.stringify(data), Date.now(), user.id, curV);
       if (saved.changes === 0) { const now = await q.getState.get(user.id); return json(res, 409, { data: now ? JSON.parse(now.data) : null, version: now ? now.version : 0 }); }
       const nm = typeof data.user?.name === 'string' ? data.user.name.trim().slice(0, 80) : '';
       if (nm && nm !== user.name) await q.setName.run(nm, user.id);
@@ -284,7 +287,7 @@ function createApp({
       if (reused) return no(`This photo was already used as proof on ${reused.day}. Take a new one.`);
       // 4. Does it show the task?
       const v = await verify({ taskName: String(task.name || '').slice(0, 120), taskDesc: String(task.desc || '').slice(0, 400), imageBase64: img[1] });
-      await q.putProof.run(user.id, day, taskId, v.verified ? 1 : 0, v.confidence, v.reason, v.model || '', Date.now(), info.hash);
+      await q.putProof.run(day, taskId, v.verified ? 1 : 0, v.confidence, v.reason, v.model || '', Date.now(), info.hash, user.id);
       return json(res, 200, { verified: v.verified, confidence: v.confidence, reason: v.reason });
     }
     if (p === '/api/push/subscribe' && m === 'POST') {
