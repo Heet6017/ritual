@@ -203,6 +203,52 @@
 
   // Image URLs come back from the server, so only our own canvas data URLs are rendered.
   const imgSrc = (s) => (/^data:image\/(?:jpeg|png|webp);base64,[\w+/=]+$/.test(s || '') ? s : '');
+  /* ---------- Google Sign-In button (shown only when the server has it set up) ---------- */
+  let googleOn = false;
+  // Google's own four-colour mark, as its branding rules require for sign-in buttons.
+  const GOOGLE_G = '<svg viewBox="0 0 48 48" width="20" height="20" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>';
+  const googleButton = (label, style = '') => (googleOn ? `<div class="or"><span>or</span></div><a class="btn block google-btn" href="/api/auth/google" style="${style}">${GOOGLE_G}${label}</a>` : '');
+
+  /* ---------- Notifications (Web Push) ---------- */
+  const NOTIFY = [
+    ['routine', 'Routine reminders', "At each task's time"],
+    ['gym', 'Gym day', "7 AM: today's workout"],
+    ['streak', 'Streak at risk', '8 PM, only if nothing is done yet'],
+    ['evening', 'Evening check-in', '9 PM: log food and steps'],
+  ];
+  const b64ToBytes = (b64) => Uint8Array.from(atob((b64 + '='.repeat((4 - (b64.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+  async function pushStatus() {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return 'unsupported';
+    if (Notification.permission === 'denied') return 'blocked';
+    const reg = await navigator.serviceWorker.ready;
+    return (await reg.pushManager.getSubscription()) ? 'on' : 'off';
+  }
+  async function enablePush() {
+    if ((await Notification.requestPermission()) !== 'granted') throw new Error('Notifications are blocked. Allow them in your browser settings.');
+    const reg = await navigator.serviceWorker.ready;
+    const key = await api('GET', '/api/push/key');
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key.body.key) });
+    const r = await api('POST', '/api/push/subscribe', { subscription: sub.toJSON(), tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
+    if (r.status !== 200) throw new Error(r.body.error || 'Could not turn reminders on.');
+  }
+  async function disablePush() {
+    const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
+    if (!sub) return;
+    await api('POST', '/api/push/unsubscribe', { endpoint: sub.endpoint }).catch(() => {});
+    await sub.unsubscribe();
+  }
+  async function refreshPush() {
+    const box = view.querySelector('#push-box');
+    if (!box) return;
+    const st = await pushStatus().catch(() => 'unsupported');
+    box.innerHTML = {
+      unsupported: '<span class="grow muted">This browser cannot show notifications. Use Chrome, or install the RITUAL app.</span>',
+      blocked: '<span class="grow">Notifications are blocked<br><span class="muted small">Allow them for this site in your browser settings, then come back.</span></span>',
+      off: '<span class="grow">Reminders are off on this device</span><button class="btn sm" data-act="push-on">Turn on</button>',
+      on: '<span class="grow">Reminders are on for this device</span><button class="btn sm plain" data-act="push-off">Turn off</button>',
+    }[st];
+  }
+
   // Nothing is pre-filled: every routine task and every gym day comes from the user.
   const blankDraft = () => ({
     name: '', email: '', pw: '', pfp: '', sex: 'female', age: '', height: '', weight: '', goal: 'lose', goalKg: '', weeks: '',
@@ -303,6 +349,7 @@
       lastRoute = r;
     } else settle();
     if (r === 'report') refreshCard();
+    if (r === 'profile') refreshPush();
     if (flash) {
       const el = view.querySelector(flash);
       pop(el);
@@ -825,6 +872,12 @@
           <button class="btn block">Save changes</button>
         </form>
       </section>
+      <section class="section" aria-labelledby="h-notif"><header><h2 id="h-notif">Notifications</h2></header>
+        <div class="group"><div class="cell" id="push-box"><span class="grow muted">Checking this device</span></div>
+          ${NOTIFY.map(([k, l, d]) => `<label class="cell" style="cursor:pointer"><span class="grow">${l}<br><span class="muted small">${d}</span></span>
+            <input type="checkbox" class="switch" data-notify="${k}" ${u.notify?.[k] === false ? '' : 'checked'} aria-label="${l}"></label>`).join('')}
+        </div>
+      </section>
       <section class="section" aria-labelledby="h-look"><header><h2 id="h-look">Appearance</h2></header>
         <div class="group pad"><div class="seg" role="group" aria-label="Theme">${[['system', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']].map(([v, l]) => `<button type="button" data-theme-set="${v}">${l}</button>`).join('')}</div>
           <p class="muted small" style="margin-top:12px">Automatic follows your device setting.</p></div>
@@ -852,6 +905,7 @@
           <div class="field"><label for="l-email">Email</label><input id="l-email" name="email" type="email" autocomplete="email" value="${esc(unsynced?.email || draft?.email || '')}"></div>
           <div class="field"><label for="l-pw">Password</label><input id="l-pw" name="pw" type="password" autocomplete="current-password"></div>
           <button class="btn block">Sign in</button></form>
+        ${googleButton('Sign in with Google')}
         <p class="small" style="text-align:center;margin-top:18px">New to RITUAL? <a href="#" data-act="auth-mode" data-v="signup">Create an account</a></p>
         <p class="small muted" style="text-align:center;margin-top:8px">Forgot your password? Request a reset at <a href="https://github.com/Heet6017/ritual/issues">GitHub Issues</a>. Never post your password there.</p></div>`;
       [...auth.firstElementChild.children].forEach((c, i) => c.style.setProperty('--i', i));
@@ -869,7 +923,8 @@
           <div><b>Profile photo</b><p class="muted small">Optional</p></div></div>
         ${f('name', 'Name', 'autocomplete="name" required')}${f('email', 'Email', 'type="email" autocomplete="email" required')}${f('pw', 'Password (8+ characters)', 'type="password" autocomplete="new-password" minlength="8"')}
         ${readLegacy() ? '<p class="small" style="margin-bottom:12px"><span class="chip">Found</span> RITUAL data saved in this browser. It will be added to your new account.</p>' : ''}
-        <p class="muted small" style="margin-bottom:16px">By continuing you agree to the <a href="terms.html">Terms</a> and <a href="privacy.html">Privacy Policy</a>. Already have an account? <a href="#" data-act="auth-mode" data-v="login">Sign in</a></p>`;
+        <p class="muted small" style="margin-bottom:16px">By continuing you agree to the <a href="terms.html">Terms</a> and <a href="privacy.html">Privacy Policy</a>. Already have an account? <a href="#" data-act="auth-mode" data-v="login">Sign in</a></p>
+        ${googleButton('Sign up with Google', 'margin-bottom:16px')}`;
     } else if (obStep === 1) {
       body = `<h1 style="font-size:30px">About you</h1><p class="muted" style="margin:6px 0 22px">Used to calculate BMI and your calorie needs.</p>
         <div class="field"><label>Sex (for the calorie formula)</label><div class="seg" role="group">${['female', 'male'].map((s) => `<button type="button" data-act="draft-set" data-k="sex" data-v="${s}" aria-pressed="${draft.sex === s}">${s === 'female' ? 'Female' : 'Male'}</button>`).join('')}</div></div>
@@ -1013,6 +1068,11 @@
   sheet.addEventListener('click', (e) => { if (e.target === sheet) sheet.close(); }); // backdrop tap
 
   /* ---------- events ---------- */
+  document.addEventListener('change', (e) => {
+    const k = e.target.dataset?.notify;
+    if (S && k) { S.user.notify = { ...(S.user.notify || {}), [k]: e.target.checked }; save(); }
+  });
+
   document.addEventListener('input', (e) => {
     const k = e.target.dataset?.k;
     if (draft && k) { draft[k] = e.target.value; if (obStep === 1) $('#ob-bmi').textContent = obBmi(); }
@@ -1095,6 +1155,8 @@
         break;
       }
       case 'reload': location.reload(); break;
+      case 'push-on': el.disabled = true; enablePush().then(() => toast('Reminders on. The first arrives at your next task time.', 'success')).catch((err) => toast(err.message || 'Could not turn reminders on.', 'error')).finally(refreshPush); break;
+      case 'push-off': disablePush().then(() => toast('Reminders off on this device.', 'info')).finally(refreshPush); break;
       case 'auth-mode': authMode = el.dataset.v; obStep = 0; renderAuth(); break;
       case 'signout': {
         await flush();
@@ -1107,7 +1169,9 @@
       case 'delete-open':
         openSheet('Delete account', `<form data-form="delete-account" novalidate>
           <p style="margin-bottom:14px">This permanently deletes your account, routines, logs and proof photos. It cannot be undone. Export a backup first if you want to keep anything.</p>
-          <div class="field"><label for="d-pw">Enter your password to confirm</label><input id="d-pw" name="pw" type="password" autocomplete="current-password"></div>
+          ${me?.hasPassword === false
+            ? '<div class="field"><label for="d-pw">Type DELETE to confirm</label><input id="d-pw" name="pw" autocomplete="off" autocapitalize="characters"></div>'
+            : '<div class="field"><label for="d-pw">Enter your password to confirm</label><input id="d-pw" name="pw" type="password" autocomplete="current-password"></div>'}
           <button class="btn block" style="background:var(--red)">Delete my account</button></form>`);
         break;
     }
@@ -1161,7 +1225,7 @@
         return;
       }
       case 'delete-account': {
-        const r = await api('DELETE', '/api/account', { password: data.pw }).catch(() => null);
+        const r = await api('DELETE', '/api/account', me?.hasPassword === false ? { confirm: data.pw.trim() } : { password: data.pw }).catch(() => null);
         if (!r) { toast('No connection. Check your internet and try again.', 'error'); return; }
         if (r.status !== 200) { shake(f.pw); toast(r.body.error || 'Could not delete the account.', 'error'); return; }
         clearTimeout(saveTimer); dirty = false;
@@ -1231,10 +1295,17 @@
   });
 
   window.addEventListener('hashchange', () => render());
+  // Installable app, offline shell, and the place notifications are shown from.
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+
   (async function boot() {
     try {
+      api('GET', '/api/auth/config').then((c) => { googleOn = !!c.body.google; if (!S) renderAuth(); }).catch(() => {});
+      const failed = new URLSearchParams(location.search).get('login') === 'google-failed';
+      if (failed) history.replaceState(null, '', location.pathname + location.hash);
       const r = await api('GET', '/api/me');
-      if (r.status === 200) { me = r.body.user; await loadState(); }
+      if (r.status === 200) { me = r.body.user; localStorage.setItem('ritual.returning', '1'); await loadState(); }
+      if (failed) setTimeout(() => toast('Google sign-in did not finish. Try again.', 'error'), 300);
     } catch {
       auth.hidden = false;
       auth.innerHTML = `<div class="card" style="text-align:center"><img class="logo" src="assets/logo.webp" alt="" width="64" height="64">

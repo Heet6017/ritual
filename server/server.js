@@ -7,6 +7,7 @@ const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 const { createVerifier } = require('./verify');
 const localCheck = require('./local-check');
+const { createPush } = require('./push');
 // Free local checks by default. Set RITUAL_VERIFIER=claude to use the paid Claude API instead.
 const USE_CLAUDE = process.env.RITUAL_VERIFIER === 'claude';
 
@@ -21,7 +22,7 @@ const MIME = {
   '.xml': 'application/xml', '.webmanifest': 'application/manifest+json', '.json': 'application/json',
 };
 // Only these paths are public. Everything else (server/, data/, test/, package.json) is never served.
-const PUBLIC = /^\/(?:[\w-]+\.(?:html|webmanifest|txt|xml)|(?:css|js|assets|assets\/fonts)\/[\w-]+(?:\.[\w-]+)+)$/;
+const PUBLIC = /^\/(?:[\w-]+\.(?:html|webmanifest|txt|xml)|sw\.js|\.well-known\/assetlinks\.json|(?:css|js|assets|assets\/fonts)\/[\w-]+(?:\.[\w-]+)+)$/;
 const SEC = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'same-origin',
@@ -38,6 +39,7 @@ async function hashPw(pw) {
   return `scrypt$${salt.toString('base64')}$${(await scrypt(pw, salt)).toString('base64')}`;
 }
 async function checkPw(pw, stored) {
+  if (!String(stored || '').startsWith('scrypt$')) return false; // Google-only accounts have no password
   const [, s, h] = stored.split('$');
   const k = await scrypt(pw, Buffer.from(s, 'base64')), hb = Buffer.from(h, 'base64');
   return hb.length === k.length && crypto.timingSafeEqual(hb, k);
@@ -56,6 +58,8 @@ function openDb(file) {
       verified INTEGER NOT NULL, confidence REAL NOT NULL, reason TEXT NOT NULL, model TEXT NOT NULL, checked_at INTEGER NOT NULL, PRIMARY KEY (user_id, day, task_id));
   `);
   try { db.exec('ALTER TABLE proofs ADD COLUMN hash TEXT'); } catch { /* column already exists */ }
+  try { db.exec('ALTER TABLE users ADD COLUMN google_sub TEXT'); } catch { /* column already exists */ }
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_google ON users(google_sub) WHERE google_sub IS NOT NULL');
   return db;
 }
 
@@ -65,6 +69,7 @@ function createApp({
   trustProxy = process.env.TRUST_PROXY === '1',
   verify = USE_CLAUDE ? createVerifier() : localCheck.createLocalVerifier(),
   inspect = localCheck.inspect,
+  googleFetch = fetch,
 } = {}) {
   const db = openDb(dbFile);
   const q = {
@@ -82,6 +87,9 @@ function createApp({
     putProof: db.prepare(`INSERT INTO proofs (user_id, day, task_id, verified, confidence, reason, model, checked_at, hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(user_id, day, task_id) DO UPDATE SET verified = excluded.verified, confidence = excluded.confidence, reason = excluded.reason, model = excluded.model, checked_at = excluded.checked_at, hash = excluded.hash`),
     verifiedProofs: db.prepare('SELECT day, task_id, hash FROM proofs WHERE user_id = ? AND verified = 1'),
+    userByGoogle: db.prepare('SELECT * FROM users WHERE google_sub = ?'),
+    linkGoogle: db.prepare('UPDATE users SET google_sub = ? WHERE id = ?'),
+    insGoogleUser: db.prepare("INSERT INTO users (email, name, pw, google_sub, created_at) VALUES (?, ?, '', ?, ?)"),
   };
   let DUMMY = null; // compared against for unknown emails so response time does not reveal which emails exist
   const hits = new Map();
@@ -138,7 +146,37 @@ function createApp({
     res.writeHead(status, { ...SEC, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Length': Buffer.byteLength(s) });
     res.end(s);
   }
-  const publicUser = (u) => ({ name: u.name, email: u.email });
+  const publicUser = (u) => ({ name: u.name, email: u.email, hasPassword: String(u.pw || '').startsWith('scrypt$') });
+  const push = createPush({ db, contact: process.env.PUSH_CONTACT || 'https://github.com/Heet6017/ritual',
+    getState: (id) => { const s = q.getState.get(id); return s ? JSON.parse(s.data) : null; } });
+
+  // Google Sign-In (OAuth 2.0 authorization code flow). Off unless all three settings are present.
+  const google = process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && process.env.PUBLIC_URL
+    ? { id: process.env.GOOGLE_CLIENT_ID, secret: process.env.GOOGLE_CLIENT_SECRET, redirect: `${process.env.PUBLIC_URL.replace(/\/$/, '')}/api/auth/google/callback` } : null;
+  const redirect = (res, to, cookies) => { res.writeHead(302, { ...SEC, Location: to, ...(cookies ? { 'Set-Cookie': cookies } : {}) }); res.end(); };
+  const gCookie = (v, maxAge) => `gstate=${v}; Path=/api/auth; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? '; Secure' : ''}`;
+  async function googleCallback(req, res, url) {
+    const fail = () => redirect(res, '/app.html?login=google-failed', [gCookie('', 0)]);
+    const st = /(?:^|;\s*)gstate=([\w-]+)/.exec(req.headers.cookie || '')?.[1];
+    const code = url.searchParams.get('code');
+    if (!google || !st || st !== url.searchParams.get('state') || !code) return fail(); // state check blocks login CSRF
+    const r = await googleFetch('https://oauth2.googleapis.com/token', {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ code, client_id: google.id, client_secret: google.secret, redirect_uri: google.redirect, grant_type: 'authorization_code' }),
+    }).catch(() => null);
+    const tok = r && r.ok ? await r.json().catch(() => null) : null;
+    // The ID token came straight from Google's token endpoint over TLS, so its claims are checked rather than its signature.
+    let c = null;
+    try { c = JSON.parse(Buffer.from(String(tok?.id_token).split('.')[1], 'base64url').toString('utf8')); } catch { return fail(); }
+    const okIss = c.iss === 'https://accounts.google.com' || c.iss === 'accounts.google.com';
+    if (!okIss || c.aud !== google.id || !(c.exp * 1000 > Date.now()) || !c.sub || !c.email || c.email_verified !== true) return fail();
+    const email = String(c.email).toLowerCase();
+    let u = q.userByGoogle.get(c.sub) || q.userByEmail.get(email);
+    if (u && !u.google_sub) q.linkGoogle.run(c.sub, u.id);
+    if (!u) { q.insGoogleUser.run(email, String(c.name || email.split('@')[0]).slice(0, 80), c.sub, Date.now()); u = q.userByGoogle.get(c.sub); }
+    startSession(res, u.id);
+    return redirect(res, '/app.html#/today', [res.getHeader('Set-Cookie'), gCookie('', 0)]);
+  }
 
   async function api(req, res, p) {
     const m = req.method;
@@ -170,6 +208,15 @@ function createApp({
       startSession(res, u.id);
       return json(res, 200, { user: publicUser(u) });
     }
+    if (p === '/api/auth/config' && m === 'GET') return json(res, 200, { google: !!google });
+    if (p === '/api/auth/google' && m === 'GET') {
+      if (!google) throw err(404, 'Google Sign-In is not set up');
+      const state = crypto.randomBytes(24).toString('base64url');
+      const qs = new URLSearchParams({ client_id: google.id, redirect_uri: google.redirect, response_type: 'code', scope: 'openid email profile', state, prompt: 'select_account' });
+      return redirect(res, `https://accounts.google.com/o/oauth2/v2/auth?${qs}`, [gCookie(state, 600)]);
+    }
+    if (p === '/api/auth/google/callback' && m === 'GET') return googleCallback(req, res, new URL(req.url, 'http://x'));
+    if (p === '/api/push/key' && m === 'GET') return json(res, 200, { key: push.publicKey });
     if (p === '/api/logout' && m === 'POST') {
       const t = cookieToken(req);
       if (t) q.delSession.run(tokenHash(t));
@@ -235,9 +282,22 @@ function createApp({
       q.putProof.run(user.id, day, taskId, v.verified ? 1 : 0, v.confidence, v.reason, v.model || '', Date.now(), info.hash);
       return json(res, 200, { verified: v.verified, confidence: v.confidence, reason: v.reason });
     }
+    if (p === '/api/push/subscribe' && m === 'POST') {
+      const { subscription, tz } = await readJson(req);
+      const problem = push.subscribe(user.id, subscription, tz);
+      if (problem) throw err(400, problem);
+      return json(res, 200, { ok: true });
+    }
+    if (p === '/api/push/unsubscribe' && m === 'POST') {
+      const { endpoint } = await readJson(req);
+      push.unsubscribe(user.id, endpoint);
+      return json(res, 200, { ok: true });
+    }
     if (p === '/api/account' && m === 'DELETE') {
-      const { password } = await readJson(req);
-      if (!(await checkPw(String(password || ''), user.pw))) throw err(401, 'Password is incorrect');
+      const { password, confirm } = await readJson(req);
+      // Accounts with a password confirm with it; Google-only accounts type DELETE instead.
+      const ok = publicUser(user).hasPassword ? await checkPw(String(password || ''), user.pw) : confirm === 'DELETE';
+      if (!ok) throw err(401, publicUser(user).hasPassword ? 'Password is incorrect' : 'Type DELETE to confirm');
       q.delUser.run(user.id); // cascades to sessions and state
       res.setHeader('Set-Cookie', cookie('', 0));
       return json(res, 200, { ok: true });
@@ -282,6 +342,7 @@ function createApp({
       return json(res, 500, { error: 'Something went wrong on our side' });
     }
   });
+  server.push = push;
   server.on('close', () => db.close());
   return server;
 }
@@ -290,8 +351,11 @@ module.exports = { createApp };
 
 if (require.main === module) {
   const port = Number(process.env.PORT) || 3000;
-  createApp({ dbFile: process.env.DB_FILE }).listen(port, () => {
-    console.log(`RITUAL running at http://localhost:${port} (proof checks: ${USE_CLAUDE ? 'Claude API' : 'free, local'})`);
+  const app = createApp({ dbFile: process.env.DB_FILE });
+  app.listen(port, () => {
+    console.log(`RITUAL running at http://localhost:${port} (proof checks: ${USE_CLAUDE ? 'Claude API' : 'free, local'}, Google Sign-In: ${process.env.GOOGLE_CLIENT_ID ? 'on' : 'off'})`);
     if (!USE_CLAUDE) localCheck.warm();
+    // Every 20 s, so no reminder minute is skipped; the send log stops repeats.
+    setInterval(() => app.push.tick().catch((e) => console.error('push tick:', e.message)), 20_000);
   });
 }
