@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>RITUAL: Calorie, Workout and Habit Tracker</title>
+  <meta name="description" content="Track calories, BMI, steps, gym sessions and daily routines in one place. RITUAL rewards consistency over perfection with streaks and a daily briefing.">
+  <link rel="canonical" href="https://ritual.example/">
+  <meta name="theme-color" content="#f8f6f1">
+  <link rel="icon" href="assets/logo.webp" type="image/webp">
+  <link rel="apple-touch-icon" href="assets/logo.webp">
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="RITUAL: Calorie, Workout and Habit Tracker">
+  <meta property="og:description" content="Calories, BMI, workouts and routines in one dashboard. Built around consistency, not perfection.">
+  <meta property="og:url" content="https://ritual.example/">
+  <meta property="og:image" content="https://ritual.example/assets/logo.webp">
+  <meta name="twitter:card" content="summary">
+  <script src="js/theme.js"></script>
+  <link rel="preload" href="assets/fonts/satoshi-500.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/satoshi-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="css/app.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "Organization",
+        "@id": "https://ritual.example/#org",
+        "name": "RITUAL",
+        "url": "https://ritual.example/",
+        "logo": "https://ritual.example/assets/logo.webp"
+      },
+      {
+        "@type": "WebApplication",
+        "name": "RITUAL",
+        "url": "https://ritual.example/app.html",
+        "applicationCategory": "HealthApplication",
+        "operatingSystem": "Any (web browser)",
+        "browserRequirements": "Requires JavaScript",
+        "description": "Personal fitness and habit tracker: calorie targets, BMI, food log, routine builder with proof-based completion, weekly gym planner and a downloadable daily briefing.",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+        "publisher": { "@id": "https://ritual.example/#org" }
+      },
+      {
+        "@type": "FAQPage",
+        "mainEntity": [
+          { "@type": "Question", "name": "How does RITUAL calculate my daily calories?",
+            "acceptedAnswer": { "@type": "Answer", "text": "RITUAL estimates your resting energy with the Mifflin-St Jeor equation, multiplies it by a light-activity factor to get maintenance, then adds a small surplus for muscle gain or subtracts a capped deficit for fat loss. The deficit never exceeds 1,000 kcal a day or drops you below 1,200 kcal (1,500 for men)." } },
+          { "@type": "Question", "name": "Why does RITUAL ask for proof to complete a task?",
+            "acceptedAnswer": { "@type": "Answer", "text": "A photo or screenshot, such as your fitness band after a walk, makes each check-off a real commitment. Every proof is checked automatically by AI before the task counts, so a streak means the work was done." } },
+          { "@type": "Question", "name": "What happens if I miss some tasks?",
+            "acceptedAnswer": { "@type": "Answer", "text": "Your streak continues on any day you complete at least one task. Completing 3 of 5 tasks still counts, because consistency matters more than perfect days." } },
+          { "@type": "Question", "name": "Where is my data stored?",
+            "acceptedAnswer": { "@type": "Answer", "text": "Your data is saved to your RITUAL account, so it follows you across devices. It is never sold or used for ads. You can export everything or permanently delete your account from your profile." } }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header class="site-nav">
+    <a class="brand" href="./"><img src="assets/logo.webp" alt="" width="34" height="34">RITUAL</a>
+    <div class="actions"><button class="icon-btn" data-theme-toggle aria-label="Switch theme"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 0 0 17z" fill="currentColor"/></svg></button><a class="btn sm" href="app.html">Open app</a></div>
+  </header>
+
+  <main>
+    <section class="wrap hero-site">
+      <img class="mark" src="assets/logo.webp" alt="RITUAL app icon" width="112" height="112" fetchpriority="high">
+      <h1>Fitness habits that actually stick.</h1>
+      <p class="lede">Calories, BMI, workouts and daily routines in one calm dashboard. Built for showing up, not for being perfect.</p>
+      <a class="btn" href="app.html">Start for free</a>
+      <p class="muted small" style="margin-top:14px">Works in any browser. No download required.</p>
+    </section>
+
+    <div class="wrap">
+      <section class="feature" aria-labelledby="f1">
+        <div><h2 id="f1">Know your numbers on day one.</h2>
+          <p>Enter your height, weight, age and goal. RITUAL works out your BMI, your maintenance calories and a daily target for losing fat, building muscle or holding steady. Pick a weight-loss timeline and it tells you whether that pace is safe, and how long it really takes.</p></div>
+        <div class="panel" aria-hidden="true">
+          <p class="muted small">BMI</p><p class="big">23.4</p>
+          <div class="bmi-scale"><div class="zone" style="left:20.5%;width:29.5%"></div><div class="marker" style="left:42.7%"></div></div>
+          <div class="row" style="margin-top:18px"><div><p class="muted small">Maintenance</p><b>2,460 kcal</b></div><div><p class="muted small">Target</p><b style="color:var(--accent-ink)">1,910 kcal</b></div></div>
+        </div>
+      </section>
+
+      <section class="feature flip" aria-labelledby="f2">
+        <div><h2 id="f2">Log meals in seconds.</h2>
+          <p>Breakfast, lunch, dinner and snacks, each with a name, portion and calories. Totals update as you type, and you always see how much is left for the day, or how far over you went.</p></div>
+        <div class="panel" aria-hidden="true">
+          <div class="fact"><span>Breakfast</span><b>420 kcal</b></div><div class="fact" style="margin-top:10px"><span>Lunch</span><b>650 kcal</b></div>
+          <div class="fact" style="margin-top:10px"><span>Snacks</span><b>180 kcal</b></div>
+          <div class="bar" style="margin-top:16px"><i style="width:65%"></i></div><p class="muted small" style="margin-top:8px">660 kcal left today</p>
+        </div>
+      </section>
+
+      <section class="feature" aria-labelledby="f3">
+        <div><h2 id="f3">Routines you prove, not just tick.</h2>
+          <p>Build your day: a 6 AM walk, a 7 AM workout, study at 10, a wind-down at 9 PM. To complete a task you add proof, like a screenshot from your fitness band. Every task keeps its own streak, and your average streak shows how consistent you are overall.</p></div>
+        <div class="panel" aria-hidden="true">
+          <div class="fact"><span>6:00 AM  Morning walk</span><b style="color:var(--accent-ink)">Proof added</b></div>
+          <div class="fact" style="margin-top:12px"><span>7:00 AM  Exercise</span><b style="color:var(--accent-ink)">Proof added</b></div>
+          <div class="fact" style="margin-top:12px"><span>10:00 AM  Study</span><b class="muted">Pending</b></div>
+          <p class="muted small" style="margin-top:14px">2 of 3 done. That still counts.</p>
+        </div>
+      </section>
+
+      <section class="feature flip" aria-labelledby="f4">
+        <div><h2 id="f4">Plan your gym week once.</h2>
+          <p>Set a focus for each day, such as Chest and Cardio on Monday or Legs on Wednesday. On the day, check off each exercise, then rate the intensity and how you felt. RITUAL turns those notes and your weight trend into a progress outlook.</p></div>
+        <div class="panel" aria-hidden="true">
+          <div class="fact"><span>Monday</span><b>Chest + Cardio</b></div><div class="fact" style="margin-top:10px"><span>Tuesday</span><b>Back + Biceps</b></div>
+          <div class="fact" style="margin-top:10px"><span>Wednesday</span><b>Legs</b></div><div class="fact" style="margin-top:10px"><span>Sunday</span><b class="muted">Rest</b></div>
+        </div>
+      </section>
+
+      <section class="feature" aria-labelledby="f5">
+        <div><h2 id="f5">A daily briefing you can keep.</h2>
+          <p>Each evening RITUAL sums up your body metrics, calories, steps, workout and routine in plain sentences, with a day score out of 100. Download it as an image to save your progress or share it with a coach.</p></div>
+        <div class="panel" aria-hidden="true">
+          <p><b>Your day score is 78 out of 100.</b></p>
+          <p class="muted" style="margin-top:8px">You ate 1,860 kcal, within 10% of your target. You completed 3 of 5 routine tasks. A partial day still builds the habit.</p>
+        </div>
+      </section>
+
+      <section class="quote" aria-label="Philosophy">
+        <p>You don't have to win every day. You just have to keep showing up.</p>
+      </section>
+
+      <section class="faq" aria-labelledby="faq" style="padding:40px 0">
+        <h2 id="faq" style="font-size:clamp(28px,4vw,40px);margin-bottom:18px">Questions</h2>
+        <details><summary>How does RITUAL calculate my daily calories?</summary><p>RITUAL estimates your resting energy with the Mifflin-St Jeor equation, multiplies it by a light-activity factor to get maintenance, then adds a small surplus for muscle gain or subtracts a capped deficit for fat loss. The deficit never exceeds 1,000 kcal a day or drops you below 1,200 kcal (1,500 for men).</p></details>
+        <details><summary>Why does RITUAL ask for proof to complete a task?</summary><p>A photo or screenshot, such as your fitness band after a walk, makes each check-off a real commitment. Every proof is checked automatically by AI before the task counts, so a streak means the work was done.</p></details>
+        <details><summary>What happens if I miss some tasks?</summary><p>Your streak continues on any day you complete at least one task. Completing 3 of 5 tasks still counts, because consistency matters more than perfect days.</p></details>
+        <details><summary>Where is my data stored?</summary><p>Your data is saved to your RITUAL account, so it follows you across devices. It is never sold or used for ads. You can export everything or permanently delete your account from your profile.</p></details>
+        <details><summary>Is RITUAL medical advice?</summary><p>No. RITUAL gives general fitness estimates. Talk to a doctor or dietitian before large changes, especially if you are pregnant, under 18 or managing a health condition.</p></details>
+      </section>
+
+      <!-- TODO before launch: replace with the real author's name, photo and credentials (E-E-A-T). -->
+      <section class="feature" aria-labelledby="about">
+        <div class="bio">
+          <img src="assets/logo.webp" alt="" width="72" height="72" loading="lazy" style="border-radius:18px;flex:none">
+          <div><h2 id="about" style="font-size:28px">Who builds RITUAL</h2>
+            <p style="margin-top:10px">RITUAL is built by a small independent team of developers who train, track and slip up like everyone else. We made it after watching too many good plans die from one missed day. The calorie math follows published, widely used equations, and the app is designed to keep you going on imperfect days.</p></div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="site">
+    <div class="wrap">
+      <span>RITUAL. Your body. Your habits. Your progress.</span>
+      <nav aria-label="Footer"><a href="app.html">Open app</a><a href="terms.html">Terms of Service</a><a href="privacy.html">Privacy Policy</a></nav>
+    </div>
+  </footer>
+</body>
+</html>

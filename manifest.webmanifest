@@ -1,0 +1,10 @@
+{
+  "name": "RITUAL",
+  "short_name": "RITUAL",
+  "description": "Your body. Your habits. Your progress.",
+  "start_url": "app.html#/today",
+  "display": "standalone",
+  "background_color": "#f8f6f1",
+  "theme_color": "#f8f6f1",
+  "icons": [{ "src": "assets/logo.webp", "sizes": "1254x1254", "type": "image/webp", "purpose": "any" }]
+}

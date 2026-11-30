@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Your Dashboard | RITUAL</title>
+  <meta name="description" content="Your private RITUAL dashboard: today's calories, steps, workouts, routine streaks and daily briefing.">
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#f8f6f1">
+  <link rel="icon" href="assets/logo.webp" type="image/webp">
+  <link rel="apple-touch-icon" href="assets/logo.webp">
+  <link rel="manifest" href="manifest.webmanifest">
+  <script src="js/theme.js"></script>
+  <link rel="preload" href="assets/fonts/satoshi-500.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/satoshi-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <div id="auth" class="auth" hidden></div>
+
+  <div id="shell" class="shell" hidden>
+    <nav class="sidebar" aria-label="Main">
+      <a class="brand" href="index.html"><img src="assets/logo.webp" alt="" width="32" height="32" style="border-radius:8px">RITUAL</a>
+      <div data-nav></div>
+      <div class="foot"><button class="icon-btn" data-theme-toggle aria-label="Switch theme"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 0 0 17z" fill="currentColor"/></svg></button><a href="terms.html">Terms</a><a href="privacy.html">Privacy</a></div>
+    </nav>
+    <main id="view" tabindex="-1"></main>
+    <nav class="tabbar" aria-label="Main"><div data-nav></div></nav>
+  </div>
+
+  <dialog id="sheet" class="sheet" aria-labelledby="sheet-title">
+    <div class="head"><h2 id="sheet-title"></h2><button class="icon-btn" data-act="close-sheet" aria-label="Close"><svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 3l10 10M13 3L3 13"/></svg></button></div>
+    <div class="body" id="sheet-body"></div>
+  </dialog>
+
+  <input type="file" id="file" accept="image/*" hidden>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <noscript><p style="padding:24px">RITUAL needs JavaScript to run your dashboard. The <a href="index.html">home page</a> works without it.</p></noscript>
+  <script src="js/calc.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
