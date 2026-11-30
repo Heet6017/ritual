@@ -9,7 +9,7 @@ A fitness and habit tracker that rewards consistency over perfection.</p>
 <p align="center">
   <img alt="Node 22.13+" src="https://img.shields.io/badge/node-%3E%3D22.13-2e7d4f">
   <img alt="No frontend framework" src="https://img.shields.io/badge/frontend-vanilla%20JS-1f6b72">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-12%20passing-2e7d4f">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-13%20passing-2e7d4f">
   <img alt="Licence MIT" src="https://img.shields.io/badge/licence-MIT-64666c">
 </p>
 
@@ -112,7 +112,7 @@ RITUAL was built by me with **Claude Code** as an AI pair programmer. I set the 
 ## By the numbers
 
 - **About 2,700 lines** of code: 2,200 in the 7 core files, the rest in pages and tests. **No frontend dependencies** and **2 runtime packages** on the server.
-- **12 automated tests**, including signup and login, sync conflicts, CSRF and private-file protection, proof enforcement, duplicate detection and the calorie maths.
+- **13 automated tests**, including signup and login, oversized-image (decompression bomb) rejection, sync conflicts, CSRF and private-file protection, proof enforcement, duplicate detection and the calorie maths.
 - **Proof check:** 0.2-0.6 s per photo on a normal CPU after a one-time 149 MB model download.
 - **Calibration:** 12 of 12 invalid test images (logos, screenshots, blank images) rejected. Accuracy on genuine proof photos still needs measuring with real users.
 - **Share card:** 1080x1350 PNG, the 4:5 size the major social apps show without cropping.
@@ -123,7 +123,7 @@ RITUAL was built by me with **Claude Code** as an AI pair programmer. I set the 
 - Strict Content-Security-Policy with no inline scripts; every user string is escaped before it reaches the page.
 - Cross-site requests blocked by requiring JSON and checking the Origin header.
 - Only public files are served; server code, the database and tests return 404.
-- Rate limits on sign-in and on proof checks.
+- Rate limits on sign-in and on proof checks; oversized images are refused from the JPEG header before decoding.
 
 ## Run it locally
 

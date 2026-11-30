@@ -14,7 +14,28 @@ const tf = () => (tfP ??= import('@huggingface/transformers').then((m) => {
 }));
 const classifier = () => (clfP ??= tf().then((m) => m.pipeline('zero-shot-image-classification', MODEL, { dtype: 'q8' })));
 
+const MAX_SIDE = 4096; // the app uploads at most 640 px; anything far larger is refused before decoding
+
+// Width and height from a JPEG's frame header, without decoding pixels. Null if not a readable JPEG.
+function jpegSize(buf) {
+  if (buf.length < 4 || buf[0] !== 0xff || buf[1] !== 0xd8) return null;
+  for (let o = 2; o + 9 < buf.length;) {
+    if (buf[o] !== 0xff) return null;
+    const m = buf[o + 1];
+    if (m === 0xd8 || (m >= 0xd0 && m <= 0xd7) || m === 0x01 || m === 0xff) { o += m === 0xff ? 1 : 2; continue; }
+    // SOF0-SOF15 carry the frame size; C4 (Huffman), C8 and CC (arithmetic) share the range but are not frames.
+    if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return { h: buf.readUInt16BE(o + 5), w: buf.readUInt16BE(o + 7) };
+    o += 2 + buf.readUInt16BE(o + 2);
+  }
+  return null;
+}
+
 async function decode(buf) {
+  // Guard against decompression bombs: a small file can declare huge dimensions and exhaust memory when decoded.
+  const size = jpegSize(buf);
+  if (!size || !size.w || !size.h || size.w > MAX_SIDE || size.h > MAX_SIDE) {
+    throw Object.assign(new Error('That image could not be read. Try a different photo.'), { status: 422 });
+  }
   const { RawImage } = await tf();
   return RawImage.fromBlob(new Blob([buf], { type: 'image/jpeg' }));
 }
@@ -82,4 +103,4 @@ function createLocalVerifier({ classify } = {}) {
 // Warm the model in the background so the first proof check is not slow.
 function warm() { classifier().catch((e) => console.error('local-check: model load failed:', e.message)); }
 
-module.exports = { inspect, distance, createLocalVerifier, labelsFor, warm, MODEL, PASS };
+module.exports = { inspect, distance, createLocalVerifier, labelsFor, warm, jpegSize, MODEL, PASS };

@@ -24,3 +24,17 @@ test('fingerprint distance counts differing bits', () => {
   assert.strictEqual(distance('ffffffffffffffff', 'ffffffffffffffff'), 0);
   assert.strictEqual(distance('ffffffffffffffff', 'fffffffffffffff0'), 4);
 });
+
+test('oversized images are refused before decoding (decompression bomb guard)', async () => {
+  const { inspect, jpegSize } = require('../server/local-check.js');
+  const sharp = require('sharp');
+  const small = await sharp({ create: { width: 8, height: 6, channels: 3, background: '#3a7' } }).jpeg().toBuffer();
+  assert.deepStrictEqual(jpegSize(small), { w: 8, h: 6 });
+  // Same tiny file, but the header now claims 30000 x 30000 pixels.
+  const bomb = Buffer.from(small);
+  const sof = bomb.indexOf(Buffer.from([0xff, 0xc0]));
+  bomb.writeUInt16BE(30000, sof + 5); bomb.writeUInt16BE(30000, sof + 7);
+  await assert.rejects(inspect(bomb), { status: 422 });
+  assert.strictEqual(jpegSize(Buffer.from('not a jpeg')), null);
+  assert.strictEqual(jpegSize(Buffer.alloc(0)), null);
+});
