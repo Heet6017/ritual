@@ -59,6 +59,25 @@ test('forged state, unverified email, wrong audience and expired tokens are refu
   }
 });
 
+test('a password account pre-registered with the same email loses its password and sessions when Google links', async () => {
+  const json = { 'Content-Type': 'application/json' };
+  const att = await fetch(base + '/api/signup', { method: 'POST', headers: json, body: '{"name":"Attacker","email":"victim@test.dev","password":"attacker-pass"}' });
+  const attackerCookie = att.headers.get('set-cookie').split(';')[0];
+  const r = await signIn(claims({ sub: 'g-victim', email: 'victim@test.dev', name: 'Victim' }));
+  assert.ok(r.rsid);
+  assert.strictEqual((await fetch(base + '/api/me', { headers: { Cookie: attackerCookie } })).status, 401); // attacker logged out
+  const pw = await fetch(base + '/api/login', { method: 'POST', headers: json, body: '{"email":"victim@test.dev","password":"attacker-pass"}' });
+  assert.strictEqual(pw.status, 401); // attacker's password no longer works
+  const me = await (await fetch(base + '/api/me', { headers: { Cookie: r.rsid } })).json();
+  assert.strictEqual(me.user.hasPassword, false);
+});
+
+test('only real push services are accepted as endpoints', () => {
+  const { isPushService } = require('../server/push.js');
+  for (const ok of ['https://fcm.googleapis.com/fcm/send/x', 'https://updates.push.services.mozilla.com/wpush/v2/x', 'https://web.push.apple.com/x', 'https://wns2-par02p.notify.windows.com/w/?token=x']) assert.ok(isPushService(ok), ok);
+  for (const bad of ['http://fcm.googleapis.com/x', 'https://127.0.0.1/x', 'https://evil.com/fcm.googleapis.com', 'https://fcm.googleapis.com.evil.com/x', 'https://push.apple.com.evil/x', 'https://fcm.googleapis.com:8443/x', 'https://a@fcm.googleapis.com/x', 'not a url']) assert.ok(!isPushService(bad), bad);
+});
+
 test('push subscribe validates input', async () => {
   const s = await fetch(base + '/api/signup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"name":"P","email":"p@test.dev","password":"password123"}' });
   const c = s.headers.get('set-cookie').split(';')[0];

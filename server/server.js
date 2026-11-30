@@ -88,7 +88,9 @@ function createApp({
       ON CONFLICT(user_id, day, task_id) DO UPDATE SET verified = excluded.verified, confidence = excluded.confidence, reason = excluded.reason, model = excluded.model, checked_at = excluded.checked_at, hash = excluded.hash`),
     verifiedProofs: db.prepare('SELECT day, task_id, hash FROM proofs WHERE user_id = ? AND verified = 1'),
     userByGoogle: db.prepare('SELECT * FROM users WHERE google_sub = ?'),
-    linkGoogle: db.prepare('UPDATE users SET google_sub = ? WHERE id = ?'),
+    // Emails are not verified at password signup, so linking Google proves ownership and removes the old password.
+    linkGoogle: db.prepare("UPDATE users SET google_sub = ?, pw = '' WHERE id = ?"),
+    endSessions: db.prepare('DELETE FROM sessions WHERE user_id = ?'),
     insGoogleUser: db.prepare("INSERT INTO users (email, name, pw, google_sub, created_at) VALUES (?, ?, '', ?, ?)"),
   };
   let DUMMY = null; // compared against for unknown emails so response time does not reveal which emails exist
@@ -172,7 +174,9 @@ function createApp({
     if (!okIss || c.aud !== google.id || !(c.exp * 1000 > Date.now()) || !c.sub || !c.email || c.email_verified !== true) return fail();
     const email = String(c.email).toLowerCase();
     let u = q.userByGoogle.get(c.sub) || q.userByEmail.get(email);
-    if (u && !u.google_sub) q.linkGoogle.run(c.sub, u.id);
+    // Someone may have pre-registered this email with a password. Google has now proved who owns it, so the
+    // password and every existing session are revoked: whoever set that password loses access.
+    if (u && !u.google_sub) { q.linkGoogle.run(c.sub, u.id); q.endSessions.run(u.id); }
     if (!u) { q.insGoogleUser.run(email, String(c.name || email.split('@')[0]).slice(0, 80), c.sub, Date.now()); u = q.userByGoogle.get(c.sub); }
     startSession(res, u.id);
     return redirect(res, '/app.html#/today', [res.getHeader('Set-Cookie'), gCookie('', 0)]);

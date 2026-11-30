@@ -46,6 +46,17 @@ function due(state, L) {
   return out;
 }
 
+// The server POSTs to subscription endpoints, so only real browser push services are accepted (no SSRF to
+// internal or arbitrary hosts). Chrome/Edge/Android use FCM, Firefox Mozilla, Safari Apple, legacy Edge Windows.
+const PUSH_HOSTS = ['fcm.googleapis.com', '.push.services.mozilla.com', '.push.apple.com', '.notify.windows.com'];
+function isPushService(endpoint) {
+  let u;
+  try { u = new URL(endpoint); } catch { return false; }
+  if (u.protocol !== 'https:' || u.port || u.username || u.password) return false;
+  const h = u.hostname.toLowerCase();
+  return PUSH_HOSTS.some((p) => (p.startsWith('.') ? h.endsWith(p) && h.length > p.length : h === p));
+}
+
 const validTz = (tz) => { try { new Intl.DateTimeFormat('en', { timeZone: tz }); return true; } catch { return false; } };
 
 function createPush({ db, getState, contact, send = (sub, payload) => webpush.sendNotification(sub, payload, { TTL: 3600 }) }) {
@@ -71,7 +82,7 @@ function createPush({ db, getState, contact, send = (sub, payload) => webpush.se
   };
 
   function subscribe(userId, sub, tz) {
-    const ok = sub && typeof sub.endpoint === 'string' && /^https:\/\//.test(sub.endpoint) && sub.endpoint.length < 1000
+    const ok = sub && typeof sub.endpoint === 'string' && sub.endpoint.length < 1000 && isPushService(sub.endpoint)
       && typeof sub.keys?.p256dh === 'string' && typeof sub.keys?.auth === 'string';
     if (!ok) return 'Invalid subscription';
     if (typeof tz !== 'string' || tz.length > 64 || !validTz(tz)) return 'Invalid time zone';
@@ -96,4 +107,4 @@ function createPush({ db, getState, contact, send = (sub, payload) => webpush.se
   return { publicKey: vapid.publicKey, subscribe, unsubscribe: (userId, endpoint) => q.remove.run(String(endpoint || ''), userId), tick };
 }
 
-module.exports = { createPush, due, localParts };
+module.exports = { createPush, due, localParts, isPushService };
