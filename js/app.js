@@ -21,6 +21,7 @@
   let authMode = localStorage.getItem('ritual.returning') ? 'login' : 'signup';
   let draft = null;        // onboarding state
   let obStep = 0;
+  const OB_STEPS = 6;      // account, about you, goal, daily routine, gym week, plan
   let fileFor = null;      // what the hidden file input is picking for
   let lastRoute = null;
   let reportDay = 'today';
@@ -122,11 +123,11 @@
   function currentWeight() { return S.weights.length ? S.weights[S.weights.length - 1].kg : S.user.weight; }
   function plan() {
     const u = S.user;
-    const p = { sex: u.sex, age: u.age, heightCm: u.height, weightKg: currentWeight(), goal: u.goal };
-    if (u.goal === 'lose') {
-      p.lossKg = Math.max(0, u.lossKg - (u.startWeight - currentWeight()));
-      p.weeks = Math.max(1, u.weeks - Math.floor(daysSince(u.goalSetAt) / 7));
-    }
+    // Activity follows the user's own gym plan, so a 6-day split burns (and eats) more than a 3-day one.
+    const p = { sex: u.sex, age: u.age, heightCm: u.height, weightKg: currentWeight(), goal: u.goal, activity: Calc.activityFor(S.gym.filter((g) => !isRest(g)).length) };
+    const weeksLeft = () => Math.max(1, u.weeks - Math.floor(daysSince(u.goalSetAt) / 7));
+    if (u.goal === 'lose') { p.lossKg = Math.max(0, u.lossKg - (u.startWeight - currentWeight())); p.weeks = weeksLeft(); }
+    if (u.goal === 'build' && u.gainKg) { p.gainKg = Math.max(0, u.gainKg - (currentWeight() - u.startWeight)); p.weeks = weeksLeft(); }
     return Calc.plan(p);
   }
 
@@ -202,7 +203,12 @@
 
   // Image URLs come back from the server, so only our own canvas data URLs are rendered.
   const imgSrc = (s) => (/^data:image\/(?:jpeg|png|webp);base64,[\w+/=]+$/.test(s || '') ? s : '');
-  const blankDraft = () => ({ name: '', email: '', pw: '', pfp: '', sex: 'female', age: '', height: '', weight: '', goal: 'lose', lossKg: '5', weeks: '12' });
+  // Nothing is pre-filled: every routine task and every gym day comes from the user.
+  const blankDraft = () => ({
+    name: '', email: '', pw: '', pfp: '', sex: 'female', age: '', height: '', weight: '', goal: 'lose', goalKg: '', weeks: '',
+    tasks: [0, 1, 2].map(() => ({ name: '', time: '' })),
+    gym: [0, 1, 2, 3, 4, 5].map(() => ({ title: '', ex: '' })),
+  });
 
   // Capture date from a JPEG's EXIF (DateTimeOriginal) as YYYY-MM-DD, or null (PNG screenshots have none).
   async function takenDate(file) {
@@ -252,26 +258,15 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }
 
-  /* ---------- seeds (from the RITUAL brief, all editable) ---------- */
-  function seedTasks() {
-    return [
-      ['Morning walk', '06:00', 'Upload a screenshot from your band or fitness app.'],
-      ['Exercise', '07:00', 'Gym session or home workout.'],
-      ['Breakfast', '08:00', 'Photo of your plate.'],
-      ['Study / Work', '10:00', 'Focused block. A screenshot of your timer works.'],
-      ['Night routine', '21:00', 'Screens off, stretch, plan tomorrow.'],
-    ].map(([name, time, desc]) => ({ id: uid(), name, time, desc }));
+  /* ---------- the user's own setup, from onboarding ---------- */
+  const exLines = (text) => String(text || '').split('\n').map((s) => s.trim()).filter(Boolean);
+  function tasksFromDraft() {
+    return draft.tasks.filter((t) => t.name.trim()).sort((a, b) => a.time.localeCompare(b.time))
+      .map((t) => ({ id: uid(), name: t.name.trim().slice(0, 80), time: t.time, desc: '' }));
   }
-  function seedGym() {
-    const lib = {
-      'Chest + Cardio': ['Bench press', 'Incline dumbbell press', 'Cable fly', '20 min incline walk'],
-      'Back + Biceps': ['Pull-ups', 'Barbell row', 'Lat pulldown', 'Biceps curl'],
-      Legs: ['Squat', 'Romanian deadlift', 'Leg press', 'Calf raise'],
-      'Shoulders + Triceps': ['Overhead press', 'Lateral raise', 'Triceps pushdown', 'Dips'],
-      Rest: [],
-    };
-    return ['Chest + Cardio', 'Back + Biceps', 'Legs', 'Shoulders + Triceps', 'Chest + Cardio', 'Back + Biceps', 'Rest']
-      .map((title) => ({ title, exercises: lib[title].map((name) => ({ id: uid(), name })) }));
+  function gymFromDraft() { // Monday to Saturday from the user, Sunday always rest
+    return draft.gym.map((g) => ({ title: g.title.trim().slice(0, 60), exercises: exLines(g.ex).map((name) => ({ id: uid(), name: name.slice(0, 80) })) }))
+      .concat({ title: 'Rest', exercises: [] });
   }
 
   /* ---------- icons ---------- */
@@ -823,9 +818,10 @@
             <div class="field"><label for="p-h">Height (cm)</label><input id="p-h" name="height" inputmode="decimal" value="${u.height}"></div></div>
           <div class="row"><div class="field"><label for="p-goal">Goal</label><select id="p-goal" name="goal">${Object.entries(GOALS).map(([k, g]) => `<option value="${k}" ${u.goal === k ? 'selected' : ''}>${g[0]}</option>`).join('')}</select></div>
             <div class="field"><label for="p-steps">Daily steps goal</label><input id="p-steps" name="stepGoal" inputmode="numeric" value="${u.stepGoal}"></div></div>
-          <div class="row"><div class="field"><label for="p-loss">Kg to lose</label><input id="p-loss" name="lossKg" inputmode="decimal" value="${u.lossKg || ''}" placeholder="5"></div>
-            <div class="field"><label for="p-weeks">Within weeks</label><input id="p-weeks" name="weeks" inputmode="numeric" value="${u.weeks || ''}" placeholder="12"></div></div>
-          <p class="muted small" style="margin-bottom:14px">Maintenance ${fmt(p.tdee)} kcal. Current target ${fmt(p.target)} kcal${p.estWeeks ? `, about ${p.estWeeks} weeks to goal at ${p.weeklyLossKg} kg per week` : ''}.${p.capped ? ' Your timeline was extended to keep the deficit safe.' : ''}</p>
+          <div class="row"><div class="field"><label for="p-goalkg">Kg to lose or gain</label><input id="p-goalkg" name="goalKg" inputmode="decimal" value="${(u.goal === 'build' ? u.gainKg : u.lossKg) || ''}"></div>
+            <div class="field"><label for="p-weeks">In how many weeks</label><input id="p-weeks" name="weeks" inputmode="numeric" value="${u.weeks || ''}"></div></div>
+          <p class="muted small" style="margin-bottom:14px">Maintenance ${fmt(p.tdee)} kcal. Eat ${fmt(p.target)} kcal a day${p.estWeeks ? `, about ${p.estWeeks} weeks to goal at ${p.weeklyKg} kg per week` : ''}.</p>
+          ${paceNote(p, { goal: u.goal, sex: u.sex, weeks: u.weeks })}
           <button class="btn block">Save changes</button>
         </form>
       </section>
@@ -862,7 +858,7 @@
       return;
     }
     draft ??= blankDraft();
-    const steps = `<div class="steps" aria-label="Step ${obStep + 1} of 4">${[0, 1, 2, 3].map((i) => `<i class="${i <= obStep ? 'on' : ''}"></i>`).join('')}</div>`;
+    const steps = `<div class="steps" aria-label="Step ${obStep + 1} of ${OB_STEPS}">${[...Array(OB_STEPS)].map((_, i) => `<i class="${i <= obStep ? 'on' : ''}"></i>`).join('')}</div>`;
     const back = obStep > (me ? 1 : 0) ? `<button type="button" class="btn plain" data-act="ob-back" style="flex:none">Back</button>` : '';
     const f = (id, label, attrs) => `<div class="field"><label for="ob-${id}">${label}</label><input id="ob-${id}" data-k="${id}" name="${id}" value="${esc(draft[id])}" ${attrs}></div>`;
     let body = '';
@@ -883,26 +879,61 @@
     } else if (obStep === 2) {
       body = `<h1 style="font-size:30px">Your goal</h1><p class="muted" style="margin:6px 0 22px">You can change this any time.</p>
         <div class="choice" role="group">${Object.entries(GOALS).map(([k, g]) => `<button type="button" data-act="draft-set" data-k="goal" data-v="${k}" aria-pressed="${draft.goal === k}"><b>${g[0]}</b><small>${g[1]}</small></button>`).join('')}</div>
-        ${draft.goal === 'lose' ? `<div class="row" style="margin-top:18px">${f('lossKg', 'Kg to lose', 'inputmode="decimal"')}${f('weeks', 'Within weeks', 'inputmode="numeric"')}</div>` : '<div style="height:18px"></div>'}`;
+        ${draft.goal === 'maintain' ? '<div style="height:18px"></div>' : `<div class="row" style="margin-top:18px">${f('goalKg', draft.goal === 'lose' ? 'Kg to lose' : 'Kg to gain', 'inputmode="decimal" placeholder="e.g. 6"')}${f('weeks', 'In how many weeks', 'inputmode="numeric" placeholder="e.g. 8"')}</div>
+        <p class="small" id="ob-pace" style="min-height:44px;margin-bottom:12px">${obPace()}</p>`}`;
+    } else if (obStep === 3) {
+      body = `<h1 style="font-size:30px">Your daily routine</h1><p class="muted" style="margin:6px 0 22px">Add what you want to do every day, and when. Each task is completed with a photo as proof. Anything about the gym ticks itself when your workout is done.</p>
+        <div class="setup-list">${draft.tasks.map((t, i) => `<div class="setup-row">
+          <input type="time" data-task="${i}" data-f="time" value="${esc(t.time)}" aria-label="Time for task ${i + 1}">
+          <input data-task="${i}" data-f="name" value="${esc(t.name)}" placeholder="${['e.g. Morning walk', 'e.g. Read 20 pages', 'e.g. Meditate'][i % 3]}" aria-label="Task ${i + 1}" maxlength="80">
+          <button type="button" class="icon-btn" data-act="ob-task-del" data-i="${i}" aria-label="Remove task ${i + 1}"><svg viewBox="0 0 16 16" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+        </div>`).join('')}</div>
+        <button type="button" class="btn sm ghost" data-act="ob-task-add" style="margin:4px 0 20px">Add another task</button>`;
+    } else if (obStep === 4) {
+      body = `<h1 style="font-size:30px">Your gym week</h1><p class="muted" style="margin:6px 0 22px">Plan Monday to Saturday your way. Sunday is your rest day.</p>
+        ${draft.gym.map((g, i) => `<div class="setup-day">
+          <label for="ob-gym-${i}">${WEEK[i]}</label>
+          <input id="ob-gym-${i}" data-gym="${i}" data-f="title" value="${esc(g.title)}" placeholder="Focus, e.g. Chest + Triceps" maxlength="60">
+          <textarea data-gym="${i}" data-f="ex" rows="3" placeholder="Exercises, one per line" aria-label="${WEEK[i]} exercises">${esc(g.ex)}</textarea>
+        </div>`).join('')}
+        <div class="setup-day rest"><b>Sunday</b><span class="muted">Rest and recover</span></div>`;
     } else {
       const op = obProfile(), p = Calc.plan(op), b = Calc.bmi(op.weightKg, op.heightCm);
-      body = `<h1 style="font-size:30px">Your plan</h1><p class="muted" style="margin:6px 0 22px">Calculated from your profile.</p>
+      const days = draft.gym.filter((g) => exLines(g.ex).length).length;
+      body = `<h1 style="font-size:30px">Your plan</h1><p class="muted" style="margin:6px 0 22px">Built from your body, your goal and your ${days}-day training week.</p>
         <div class="group" style="box-shadow:none;background:var(--surface-2)">
           <div class="cell"><span class="grow">BMI</span><span class="val">${b} ${catChip(Calc.bmiCategory(b))}</span></div>
           <div class="cell"><span class="grow">Maintenance</span><span class="val">${fmt(p.tdee)} kcal</span></div>
-          <div class="cell"><span class="grow">Daily target</span><span class="val" style="color:var(--accent-ink)">${fmt(p.target)} kcal</span></div>
-          ${draft.goal === 'lose' ? `<div class="cell"><span class="grow">Expected pace</span><span class="val">${p.weeklyLossKg} kg / week</span></div>
+          <div class="cell"><span class="grow">Eat each day</span><span class="val" style="color:var(--accent-ink)">${fmt(p.target)} kcal</span></div>
+          ${draft.goal !== 'maintain' ? `<div class="cell"><span class="grow">Expected pace</span><span class="val">${p.weeklyKg} kg / week</span></div>
           <div class="cell"><span class="grow">Time to goal</span><span class="val">${p.estWeeks ?? 'n/a'} weeks</span></div>` : ''}
         </div>
-        ${p.capped ? `<p class="muted small" style="margin-top:12px">${draft.weeks} weeks would need an unsafe deficit, so the plan caps it. You get there in about ${p.estWeeks} weeks instead.</p>` : ''}
-        <p class="muted small" style="margin:12px 0 18px">We set up an example routine and gym week you can edit.</p>`;
+        ${paceNote(p, op)}
+        <p class="muted small" style="margin:12px 0 18px">Routine: ${tasksFromDraft().length} tasks. Gym: ${days} days, Sunday rest. You can change everything later.</p>`;
     }
     auth.innerHTML = `<form class="card" data-form="ob" novalidate>${steps}${body}
-      <div class="row">${back}<button class="btn">${obStep === 3 ? 'Start my ritual' : 'Continue'}</button></div></form>`;
+      <div class="row">${back}<button class="btn">${obStep === OB_STEPS - 1 ? 'Start my ritual' : 'Continue'}</button></div></form>`;
     auth.querySelector('input')?.focus({ preventScroll: true });
   }
   function obProfile() {
-    return { sex: draft.sex, age: Calc.num(draft.age), heightCm: Calc.num(draft.height), weightKg: Calc.num(draft.weight), goal: draft.goal, lossKg: Calc.num(draft.lossKg) || 0, weeks: Calc.num(draft.weeks) || 12 };
+    const kg = Calc.num(draft.goalKg) || 0;
+    return { sex: draft.sex, age: Calc.num(draft.age), heightCm: Calc.num(draft.height), weightKg: Calc.num(draft.weight), goal: draft.goal,
+      lossKg: draft.goal === 'lose' ? kg : 0, gainKg: draft.goal === 'build' ? kg : 0, weeks: Calc.num(draft.weeks) || 12,
+      activity: Calc.activityFor(draft.gym.filter((g) => exLines(g.ex).length).length || 6) };
+  }
+  // Honest notes on fast goals: faster is allowed, but the user should know what it means.
+  function paceNote(p, op) {
+    if (op.goal === 'lose' && p.capped) return `<p class="small t-error" style="margin-top:12px">${op.weeks} weeks would need you to eat below ${op.sex === 'male' ? '1,500' : '1,200'} kcal a day, which is not safe. At the fastest safe pace you reach your goal in about ${p.estWeeks} weeks.</p>`;
+    if (op.goal === 'lose' && p.aggressive) return '<p class="small t-error" style="margin-top:12px">Aggressive pace. Fine for a few weeks, but expect hunger and lower energy. Keep protein high, and check with a doctor if you plan to stay this low for long.</p>';
+    if (op.goal === 'build' && p.capped) return `<p class="small t-error" style="margin-top:12px">Muscle cannot be built that fast; extra food beyond +700 kcal mostly becomes fat. At the fastest useful pace you reach your goal in about ${p.estWeeks} weeks.</p>`;
+    if (op.goal === 'build' && p.aggressive) return '<p class="small t-error" style="margin-top:12px">Fast bulk. Expect some fat gain along with muscle.</p>';
+    return '';
+  }
+  function obPace() {
+    const op = obProfile();
+    if (!(op.weightKg > 0 && op.heightCm > 0 && Calc.num(draft.goalKg) > 0 && Calc.num(draft.weeks) > 0)) return '<span class="muted">Enter both to see how much to eat.</span>';
+    const p = Calc.plan(op);
+    return `Eat about <b>${fmt(p.target)} kcal</b> a day for ${p.weeklyKg} kg a week${p.estWeeks ? `, about ${p.estWeeks} weeks to goal` : ''}.${p.capped ? ' <span class="t-error">Faster than is safe, see the next steps.</span>' : p.aggressive ? ' <span class="t-error">Aggressive pace.</span>' : ''}`;
   }
   function obBmi() {
     const w = Calc.num(draft.weight), h = Calc.num(draft.height);
@@ -923,15 +954,24 @@
         need('age', a >= 13 && a <= 100);
         need('height', h >= 120 && h <= 230);
         need('weight', w >= 30 && w <= 300);
-      } else if (obStep === 2 && draft.goal === 'lose') {
-        const l = Calc.num(draft.lossKg), wk = Calc.num(draft.weeks);
-        need('lossKg', l > 0 && l < Calc.num(draft.weight) * 0.4);
+      } else if (obStep === 2 && draft.goal !== 'maintain') {
+        const g = Calc.num(draft.goalKg), wk = Calc.num(draft.weeks);
+        need('goalKg', g > 0 && g < Calc.num(draft.weight) * (draft.goal === 'lose' ? 0.4 : 0.25));
         need('weeks', wk >= 1 && wk <= 104);
+      } else if (obStep === 3) {
+        const field = (i, f) => form.querySelector(`[data-task="${i}"][data-f="${f}"]`);
+        if (!draft.tasks.some((t) => t.name.trim())) { shake(field(0, 'name')); throw 0; }
+        draft.tasks.forEach((t, i) => { if (t.name.trim() && !t.time) { shake(field(i, 'time')); throw 0; } });
+      } else if (obStep === 4) {
+        draft.gym.forEach((g, i) => {
+          if (!g.title.trim()) { shake(form.querySelector(`[data-gym="${i}"][data-f="title"]`)); throw 0; }
+          if (!exLines(g.ex).length) { shake(form.querySelector(`[data-gym="${i}"][data-f="ex"]`)); throw 0; }
+        });
       }
-    } catch { toast('Please check the highlighted field.', 'error'); return; }
+    } catch { toast(obStep === 4 ? 'Add a focus and at least one exercise for each day.' : 'Please check the highlighted field.', 'error'); return; }
     // Someone who used the device-only version: create the account and bring their data along, skipping the profile steps.
     const legacy = !me && obStep === 0 ? readLegacy() : null;
-    if (obStep < 3 && !legacy) { obStep++; return renderAuth(); }
+    if (obStep < OB_STEPS - 1 && !legacy) { obStep++; return renderAuth(); }
     const btn = form.querySelector('button:not([type])');
     if (!me) {
       btn.disabled = true;
@@ -956,8 +996,8 @@
     const p = obProfile(), t = today();
     S = {
       user: { name: draft.name.trim() || me.name, email: me.email, pfp: draft.pfp,
-        sex: p.sex, age: p.age, height: p.heightCm, weight: p.weightKg, startWeight: p.weightKg, goal: p.goal, lossKg: p.lossKg, weeks: p.weeks, goalSetAt: t, stepGoal: 8000, createdAt: t },
-      weights: [{ d: t, kg: p.weightKg }], tasks: seedTasks(), gym: seedGym(), days: {},
+        sex: p.sex, age: p.age, height: p.heightCm, weight: p.weightKg, startWeight: p.weightKg, goal: p.goal, lossKg: p.lossKg, gainKg: p.gainKg, weeks: p.weeks, goalSetAt: t, stepGoal: 8000, createdAt: t },
+      weights: [{ d: t, kg: p.weightKg }], tasks: tasksFromDraft(), gym: gymFromDraft(), days: {},
     };
     draft = null; obStep = 0;
     save(); flush();
@@ -976,6 +1016,10 @@
   document.addEventListener('input', (e) => {
     const k = e.target.dataset?.k;
     if (draft && k) { draft[k] = e.target.value; if (obStep === 1) $('#ob-bmi').textContent = obBmi(); }
+    const ti = e.target.dataset?.task, gi = e.target.dataset?.gym;
+    if (draft && ti != null) draft.tasks[+ti][e.target.dataset.f] = e.target.value;
+    if (draft && gi != null) draft.gym[+gi][e.target.dataset.f] = e.target.value;
+    if (draft && obStep === 2 && $('#ob-pace')) $('#ob-pace').innerHTML = obPace(); // only numbers and fixed text
     e.target.removeAttribute?.('aria-invalid');
     if (e.target.id === 'f-int') $('#f-out').textContent = e.target.value;
   });
@@ -989,6 +1033,8 @@
       case 'close-sheet': sheet.close(); break;
       case 'draft-set': draft[el.dataset.k] = el.dataset.v; renderAuth(); break;
       case 'ob-back': obStep--; renderAuth(); break;
+      case 'ob-task-add': draft.tasks.push({ name: '', time: '' }); renderAuth(); auth.querySelector(`[data-task="${draft.tasks.length - 1}"][data-f="time"]`)?.focus(); break;
+      case 'ob-task-del': if (draft.tasks.length > 1) { draft.tasks.splice(+el.dataset.i, 1); renderAuth(); } break;
       case 'pfp-pick': fileFor = { kind: 'pfp' }; fileInput.removeAttribute('capture'); fileInput.click(); break;
       case 'proof-pick':
         openSheet('Add proof', `<p class="muted" style="margin-bottom:18px">Take a photo now, or pick a screenshot from your fitness app. It is checked before the task counts.</p>
@@ -1171,11 +1217,12 @@
         if (!(age >= 13 && age <= 100)) return shake(f.age);
         if (!(h >= 120 && h <= 230)) return shake(f.height);
         if (!(steps >= 1000 && steps <= 50000)) return shake(f.stepGoal);
-        if (data.goal === 'lose') {
-          const l = Calc.num(data.lossKg), wk = Calc.num(data.weeks);
-          if (!(l > 0)) return shake(f.lossKg);
+        if (data.goal !== 'maintain') {
+          const g = Calc.num(data.goalKg), wk = Calc.num(data.weeks), key = data.goal === 'lose' ? 'lossKg' : 'gainKg';
+          if (!(g > 0)) return shake(f.goalKg);
           if (!(wk >= 1 && wk <= 104)) return shake(f.weeks);
-          if (u.goal !== 'lose' || l !== u.lossKg || wk !== u.weeks) Object.assign(u, { lossKg: l, weeks: wk, startWeight: currentWeight(), goalSetAt: today() });
+          // A new target restarts the clock from today's weight.
+          if (u.goal !== data.goal || g !== u[key] || wk !== u.weeks) Object.assign(u, { [key]: g, weeks: wk, startWeight: currentWeight(), goalSetAt: today() });
         }
         Object.assign(u, { name: data.name.trim(), sex: data.sex, age, height: h, goal: data.goal, stepGoal: Math.round(steps) });
         save(); render(); toast('Profile saved. Targets recalculated.', 'success'); return;

@@ -36,7 +36,8 @@ Partial days still score, streaks survive imperfect days, and every screen tells
 
 ### Body and goals
 - **Personal calorie plan** from height, weight, age, sex and goal (lose fat, build muscle, maintain), using the Mifflin-St Jeor equation.
-- **Safe weight-loss timelines:** the daily deficit is capped at 1,000 kcal and intake never drops below 1,200 kcal (1,500 for men). If a goal is too aggressive, RITUAL says so and shows the realistic timeline.
+- **Your own one-time setup:** after signup you build your daily routine (tasks and times) and a 6-day gym plan (Sunday rest). Nothing is pre-filled.
+- **Calories that follow your deadline:** a shorter timeline gives a bigger deficit or surplus, with activity taken from your training days. Intake never drops below 1,200 kcal (1,500 for men), muscle-gain surplus stays at 150-700 kcal, and fast plans are flagged as aggressive with the honest timeline.
 - **BMI dashboard:** current value, category, a scale with your position, and change since you started.
 - **Weight trend** chart from your weigh-ins.
 

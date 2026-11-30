@@ -1,8 +1,13 @@
 /* RITUAL core math. Pure functions, shared by the app and the Node self-check (test/calc.test.js). */
 (function (root) {
   const KCAL_PER_KG = 7700;
-  const ACTIVITY = 1.375; // shortcut: fixed "lightly active" factor, add an activity-level question if users ask for it
-  const MAX_DEFICIT = 1000;
+  const ACTIVITY = 1.375;     // default when no training plan is known ("lightly active")
+  const AGGRESSIVE = 1000;    // kcal/day deficit above which the plan is flagged as aggressive
+  const MAX_SURPLUS = 700;    // more than this mostly adds fat, not muscle
+  const MIN_SURPLUS = 150;
+
+  // Activity multiplier from the weekly gym plan: 1.2 sedentary, plus 0.06 per training day (6 days = 1.56).
+  const activityFor = (trainingDays) => 1.2 + 0.06 * Math.max(0, Math.min(7, trainingDays));
 
   const pad = (n) => String(n).padStart(2, '0');
   const dayKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -22,22 +27,33 @@
     return 10 * weightKg + 6.25 * heightCm - 5 * age + (sex === 'male' ? 5 : -161);
   }
 
+  const r1 = (n) => Math.round(n * 10) / 10, r2 = (n) => Math.round(n * 100) / 100;
+
+  // Daily calories for the goal. A shorter timeline means a bigger deficit or surplus, within safety limits:
+  // intake never drops below 1,200 kcal (women) / 1,500 kcal (men), and a muscle-gain surplus stays at 150-700 kcal.
   function plan(p) {
-    const tdee = Math.round(bmr(p) * ACTIVITY);
-    if (p.goal === 'build') return { tdee, target: tdee + 300 };
-    if (p.goal === 'maintain') return { tdee, target: tdee };
-    const floor = p.sex === 'male' ? 1500 : 1200;
+    const tdee = Math.round(bmr(p) * (p.activity || ACTIVITY));
     const days = Math.max(7, (p.weeks || 12) * 7);
+    if (p.goal === 'maintain') return { tdee, target: tdee };
+    if (p.goal === 'build') {
+      const wanted = p.gainKg ? (p.gainKg * KCAL_PER_KG) / days : 300;
+      const surplus = Math.round(Math.min(MAX_SURPLUS, Math.max(MIN_SURPLUS, wanted)));
+      const estDays = p.gainKg ? Math.ceil((p.gainKg * KCAL_PER_KG) / surplus) : null;
+      return { tdee, target: tdee + surplus, surplus, weeklyKg: r2((surplus * 7) / KCAL_PER_KG), estWeeks: estDays ? r1(estDays / 7) : null, capped: wanted > MAX_SURPLUS, aggressive: surplus > 500 };
+    }
+    const floor = p.sex === 'male' ? 1500 : 1200;
     const wanted = ((p.lossKg || 0) * KCAL_PER_KG) / days;
-    const deficit = Math.max(0, Math.min(wanted, MAX_DEFICIT, tdee - floor));
+    const deficit = Math.max(0, Math.min(wanted, tdee - floor));
     const estDays = deficit > 0 ? Math.ceil(((p.lossKg || 0) * KCAL_PER_KG) / deficit) : null;
     return {
       tdee,
       target: Math.round(tdee - deficit),
       deficit: Math.round(deficit),
-      estWeeks: estDays ? Math.round((estDays / 7) * 10) / 10 : null,
-      weeklyLossKg: Math.round(((deficit * 7) / KCAL_PER_KG) * 100) / 100,
+      estWeeks: estDays ? r1(estDays / 7) : null,
+      weeklyKg: r2((deficit * 7) / KCAL_PER_KG),
+      weeklyLossKg: r2((deficit * 7) / KCAL_PER_KG),
       capped: deficit < wanted - 1,
+      aggressive: deficit > AGGRESSIVE,
     };
   }
 
@@ -92,6 +108,6 @@
     };
   }
 
-  const Calc = { KCAL_PER_KG, num, bmi, bmiCategory, bmr, plan, streak, dayScore, trend, dayKey, addDays, dayBurn, bodyEffect };
+  const Calc = { KCAL_PER_KG, num, bmi, bmiCategory, bmr, plan, activityFor, streak, dayScore, trend, dayKey, addDays, dayBurn, bodyEffect };
   if (typeof module !== 'undefined') module.exports = Calc; else root.Calc = Calc;
 })(this);

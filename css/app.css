@@ -380,3 +380,13 @@ footer.site a { color: var(--muted); font-weight: 500; min-height: 44px; display
 .share-card img.ready { opacity: 1; transform: none; }
 .share-actions { display: flex; gap: 12px; max-width: 440px; margin: 16px auto 0; }
 .share-actions .btn { flex: 1; }
+
+/* ---------- Onboarding setup: routine rows and gym days ---------- */
+.setup-row { display: grid; grid-template-columns: 112px 1fr 44px; gap: 8px; align-items: center; margin-bottom: 10px; }
+.setup-row input { min-height: 48px; }
+.setup-day { background: var(--surface-2); border-radius: 18px; padding: 14px; margin-bottom: 10px; display: grid; gap: 8px; }
+.setup-day label { margin: 0; font-weight: 700; color: var(--text); }
+.setup-day input, .setup-day textarea { background: var(--surface); }
+.setup-day textarea { min-height: 84px; }
+.setup-day.rest { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+.auth .card { max-height: none; }

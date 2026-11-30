@@ -31,6 +31,23 @@ assert.strictEqual(C.dayScore({ kcal: 2000, target: 2000, steps: 8000, stepGoal:
 assert.strictEqual(C.dayScore({ kcal: 0, target: 2000, steps: 0, exDone: 0, exTotal: 0, tasksDone: 3, tasksTotal: 5 }), 15);
 
 assert.ok(Math.abs(C.trend([{ d: '2026-11-01', kg: 80 }, { d: '2026-11-11', kg: 79 }]) + 0.1) < 1e-9);
+// Activity comes from the gym plan: 6 training days = 1.56.
+assert.ok(Math.abs(C.activityFor(6) - 1.56) < 1e-9);
+assert.strictEqual(C.activityFor(0), 1.2);
+// A short timeline gets a bigger deficit (beyond 1,000 kcal, flagged aggressive), but never below the floor.
+const big = { sex: 'male', age: 30, heightCm: 180, weightKg: 120, goal: 'lose', activity: C.activityFor(6) };
+const fastLoss = C.plan({ ...big, lossKg: 8, weeks: 5 });    // wants 1,760 kcal/day; floor allows up to 1,901
+assert.strictEqual(fastLoss.deficit, 1760);
+assert.ok(fastLoss.aggressive && !fastLoss.capped && fastLoss.target >= 1500);
+const tooFast = C.plan({ ...big, lossKg: 20, weeks: 2 });     // wants 11,000/day: held at the 1,500 kcal floor
+assert.strictEqual(tooFast.target, 1500);
+assert.ok(tooFast.capped);
+// Muscle gain: surplus follows the timeline, between 150 and 700 kcal.
+const gain = { ...big, goal: 'build' };
+assert.strictEqual(C.plan({ ...gain, gainKg: 2, weeks: 10 }).surplus, 220);
+const fastGain = C.plan({ ...gain, gainKg: 5, weeks: 4 });
+assert.ok(fastGain.surplus === 700 && fastGain.capped && fastGain.aggressive);
+
 const burn = C.dayBurn({ bmr: 1800, kg: 80, steps: 10000, workoutDone: 1, intensity: 6 });
 assert.deepStrictEqual(burn, { base: 2160, walk: 400, workout: 306, total: 2866 });
 assert.strictEqual(C.dayBurn({ bmr: 1800, kg: 80 }).total, 2160); // rest day, no steps
